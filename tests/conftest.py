@@ -10,7 +10,7 @@ from pytest_homeassistant.common import (
     mock_restore_cache_with_extra_data,
 )
 
-from custom_components.tion.api import TionAccount
+from custom_components.tion.api import TionAccount, TionDeviceKey
 from custom_components.tion.const import DOMAIN, PLATFORMS
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, State
@@ -21,6 +21,7 @@ from .common import (  # noqa: TID251
     ENTRY_DATA,
     PID_SENSOR,
     UNIQUE_ID,
+    FakeLogin,
     setup_entry,
 )
 from .fake_cloud import FakeAuth, FakeTionCloud, default_account  # noqa: TID251
@@ -55,6 +56,19 @@ def cloud(account: TionAccount) -> FakeTionCloud:
 def auth() -> FakeAuth:
     """The session the integration gets."""
     return FakeAuth()
+
+
+@pytest.fixture
+def logins(enable_custom_integrations: None) -> Iterator[list[FakeLogin]]:
+    """The logins the config flow starts, in order."""
+    started: list[FakeLogin] = []
+
+    async def start(hass: HomeAssistant, device_key: TionDeviceKey) -> FakeLogin:
+        started.append(FakeLogin(device_key))
+        return started[-1]
+
+    with patch("custom_components.tion.config_flow.async_create_auth", start):
+        yield started
 
 
 @pytest.fixture

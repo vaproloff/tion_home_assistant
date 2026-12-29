@@ -1,5 +1,7 @@
 """Constants and helpers of the Home Assistant layer tests."""
 
+import asyncio
+import hashlib
 import re
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -28,7 +30,7 @@ from homeassistant.helpers import entity_registry as er
 from .fake_cloud import BREEZER_4S, FakeAuth, FakeTionCloud  # noqa: TID251
 
 EMAIL = "user@example.com"
-UNIQUE_ID = "tion-account"
+UNIQUE_ID = hashlib.sha256(EMAIL.encode()).hexdigest()
 DEVICE_KEY = TionDeviceKey.generate()
 TOKENS = TionTokens(
     access_token="access",
@@ -67,6 +69,45 @@ def pid_options(breezer_id: str = BREEZER_4S, **overrides: Any) -> dict[str, Any
             }
         }
     }
+
+
+class FakeLogin:
+    """The login steps of TionAuth the config flow takes.
+
+    A step raises the error `errors` holds under its name. Given a `hold`, the
+    next request for the e-mail code waits until the event is set; `held` is
+    set once it waits.
+    """
+
+    def __init__(self, device_key: TionDeviceKey) -> None:
+        """Start a login with the flow's device key."""
+        self.device_key = device_key
+        self.errors: dict[str, Exception] = {}
+        self.hold: asyncio.Event | None = None
+        self.held = asyncio.Event()
+
+    async def async_get_confirmation_code(
+        self, email: str, password: str, captcha_token: str
+    ) -> None:
+        """Request the code by e-mail."""
+        if (hold := self.hold) is not None:
+            self.hold = None
+            self.held.set()
+            await hold.wait()
+        self._raise_error("async_get_confirmation_code")
+
+    async def async_check_confirmation_code(self, code: str) -> None:
+        """Check the code from the e-mail."""
+        self._raise_error("async_check_confirmation_code")
+
+    async def async_get_token(self) -> TionTokens:
+        """Return the tokens of the account."""
+        self._raise_error("async_get_token")
+        return TOKENS
+
+    def _raise_error(self, step: str) -> None:
+        if (error := self.errors.get(step)) is not None:
+            raise error
 
 
 # HA words its reports by what is deprecated and by where it notices the use.
@@ -126,7 +167,4 @@ def reauth_steps(hass: HomeAssistant) -> list[str]:
 
 def reauth_started(hass: HomeAssistant) -> bool:
     """Return whether a reauthentication flow is in progress."""
-    return any(
-        flow["context"]["source"] == SOURCE_REAUTH
-        for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN)
-    )
+    return bool(reauth_flows(hass))

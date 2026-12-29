@@ -1,16 +1,25 @@
 """Tests for the captcha page that resumes the config flow."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from http import HTTPStatus
 from types import SimpleNamespace
 from typing import Any
 
-from aiohttp import web
 from aiohttp.test_utils import TestClient
+from aiohttp.typedefs import Handler
 import pytest
+from pytest_homeassistant.common import (
+    MockModule,
+    mock_config_flow,
+    mock_integration,
+    mock_platform,
+)
+from pytest_homeassistant.typing import ClientSessionGenerator
 
 from custom_components.tion.captcha_view import (
     CAPTCHA_SITEKEY,
+    CAPTCHA_STEP_ID,
     TionCaptchaView,
     async_register_captcha_view,
     captcha_page_url,
@@ -18,148 +27,162 @@ from custom_components.tion.captcha_view import (
     parse_captcha_base_url,
 )
 from custom_components.tion.const import CONF_CAPTCHA_TOKEN, DOMAIN
-from homeassistant.components.http import KEY_HASS
-from homeassistant.data_entry_flow import UnknownFlow
+from homeassistant.config_entries import SOURCE_USER, ConfigFlow, ConfigFlowResult
+from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.config_entry_oauth2_flow import HEADER_FRONTEND_BASE
 from homeassistant.helpers.http import current_request
+from homeassistant.setup import async_setup_component
 
-# The views are served by a local aiohttp test server.
-pytestmark = pytest.mark.usefixtures("socket_enabled")
+from .common import EMAIL, FakeLogin  # noqa: TID251
 
 FLOW_ID = "0123456789abcdef0123456789abcdef"
+OTHER_DOMAIN = "test"
 
 
-class FakeFlowManager:
-    """Flows in progress keyed by id; configure moves the flow to `code`."""
+class OtherCaptchaFlow(ConfigFlow):
+    """A flow of another integration that also waits at a captcha step."""
 
-    def __init__(self, flows: dict[str, dict[str, Any]]) -> None:
-        """Store the flows in progress."""
-        self.flows = flows
-        self.configured: list[tuple[str, dict[str, Any]]] = []
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Go to the captcha step."""
+        return await self.async_step_captcha()
 
-    def async_get(self, flow_id: str) -> dict[str, Any]:
-        """Return a flow in progress or raise UnknownFlow."""
-        if flow_id not in self.flows:
-            raise UnknownFlow
-        return self.flows[flow_id]
-
-    async def async_configure(
-        self, flow_id: str, user_input: dict[str, Any]
-    ) -> dict[str, Any]:
-        """Record the input and advance the flow."""
-        self.configured.append((flow_id, user_input))
-        self.flows[flow_id] = {**self.flows[flow_id], "step_id": "code"}
-        return self.flows[flow_id]
-
-
-class FakeHass:
-    """The parts of hass the view and its registration use."""
-
-    def __init__(self, flows: dict[str, dict[str, Any]]) -> None:
-        """Initialize with flows in progress."""
-        self.data: dict[str, Any] = {}
-        self.is_stopping = False
-        self.config_entries = SimpleNamespace(flow=FakeFlowManager(flows))
-        self.registered: list[TionCaptchaView] = []
-        self.http = SimpleNamespace(register_view=self.registered.append)
-
-    async def async_add_executor_job(
-        self, target: Callable[..., Any], *args: Any
-    ) -> Any:
-        """Run the job inline."""
-        return target(*args)
-
-
-def _tion_flow(step_id: str = "captcha") -> dict[str, Any]:
-    return {"flow_id": FLOW_ID, "handler": DOMAIN, "step_id": step_id}
+    async def async_step_captcha(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Wait for a token; a token ends the flow."""
+        if user_input is not None:
+            return self.async_abort(reason="captcha_solved")
+        return self.async_show_form(step_id=CAPTCHA_STEP_ID)
 
 
 @pytest.fixture
-def hass() -> FakeHass:
-    """Return a fake hass with one Tion flow waiting at the captcha step."""
-    return FakeHass({FLOW_ID: _tion_flow()})
+async def flow_id(hass: HomeAssistant, logins: list[FakeLogin]) -> str:
+    """Return the id of a Tion login flow waiting at the captcha step."""
+    form = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        form["flow_id"], {CONF_EMAIL: EMAIL, CONF_PASSWORD: "secret"}
+    )
+    return result["flow_id"]
 
 
 @pytest.fixture
-async def client(hass: FakeHass, aiohttp_client: Callable[..., Any]) -> TestClient:
-    """Serve the captcha view on a test server."""
-    app = web.Application()
-    app[KEY_HASS] = hass
-    TionCaptchaView().register(hass, app, app.router)
-    return await aiohttp_client(app)
+async def client(
+    hass_client_no_auth: ClientSessionGenerator, flow_id: str
+) -> TestClient:
+    """Return a client without credentials; the flow has registered the page."""
+    return await hass_client_no_auth()
 
 
-async def test_get_serves_page_with_sitekey_and_post_url(client: TestClient) -> None:
+async def test_get_serves_page_with_sitekey_and_post_url(
+    client: TestClient, flow_id: str
+) -> None:
     """The page embeds the sitekey and posts back to its own flow URL."""
-    response = await client.get(captcha_url(FLOW_ID))
+    response = await client.get(captcha_url(flow_id))
 
-    assert response.status == 200
+    assert response.status == HTTPStatus.OK
     assert response.content_type == "text/html"
     page = await response.text()
     assert f'const SITEKEY = "{CAPTCHA_SITEKEY}";' in page
-    assert f'const POST_URL = "{captcha_url(FLOW_ID)}";' in page
+    assert f'const POST_URL = "{captcha_url(flow_id)}";' in page
     assert "__SITEKEY__" not in page
     assert "smartcaptcha.cloud.yandex.ru/captcha.js" in page
 
 
-async def test_page_served_for_localhost_host_header(client: TestClient) -> None:
+async def test_page_served_for_localhost_host_header(
+    client: TestClient, flow_id: str
+) -> None:
     """Through a port forward the page arrives with Host: localhost and is served."""
-    response = await client.get(captcha_url(FLOW_ID), headers={"Host": "localhost"})
+    response = await client.get(captcha_url(flow_id), headers={"Host": "localhost"})
 
-    assert response.status == 200
+    assert response.status == HTTPStatus.OK
     assert f'const SITEKEY = "{CAPTCHA_SITEKEY}";' in await response.text()
 
 
-async def test_post_token_resumes_flow(hass: FakeHass, client: TestClient) -> None:
+async def test_post_token_resumes_flow(
+    hass: HomeAssistant, client: TestClient, flow_id: str
+) -> None:
     """POSTing the token configures the flow with it."""
-    response = await client.post(captcha_url(FLOW_ID), json={"token": "dD0xtoken"})
+    response = await client.post(captcha_url(flow_id), json={"token": "dD0xtoken"})
 
-    assert response.status == 204
-    assert hass.config_entries.flow.configured == [
-        (FLOW_ID, {CONF_CAPTCHA_TOKEN: "dD0xtoken"})
-    ]
+    assert response.status == HTTPStatus.NO_CONTENT
+    result = await hass.config_entries.flow.async_configure(flow_id)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "code"
 
 
-async def test_second_post_is_rejected(hass: FakeHass, client: TestClient) -> None:
+async def test_second_post_is_rejected(
+    hass: HomeAssistant, client: TestClient, flow_id: str
+) -> None:
     """Once the flow left the captcha step the URL stops accepting tokens."""
-    await client.post(captcha_url(FLOW_ID), json={"token": "first"})
+    await client.post(captcha_url(flow_id), json={"token": "first"})
 
-    response = await client.post(captcha_url(FLOW_ID), json={"token": "second"})
+    response = await client.post(captcha_url(flow_id), json={"token": "second"})
 
-    assert response.status == 404
-    assert len(hass.config_entries.flow.configured) == 1
+    assert response.status == HTTPStatus.NOT_FOUND
+    result = await hass.config_entries.flow.async_configure(flow_id)
+    assert result["step_id"] == "code"
+
+
+async def _unknown_flow(hass: HomeAssistant, flow_id: str) -> str:
+    """Return an id no flow has."""
+    return FLOW_ID
+
+
+async def _tion_flow_past_captcha(hass: HomeAssistant, flow_id: str) -> str:
+    """Move the Tion flow on to the code form and return its id."""
+    await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_CAPTCHA_TOKEN: "dD0xtoken"}
+    )
+    await hass.config_entries.flow.async_configure(flow_id)
+    return flow_id
+
+
+async def _other_integration_flow(hass: HomeAssistant, flow_id: str) -> str:
+    """Start a flow of another integration at its captcha step and return its id."""
+    mock_integration(hass, MockModule(OTHER_DOMAIN))
+    mock_platform(hass, f"{OTHER_DOMAIN}.config_flow", None)
+    with mock_config_flow(OTHER_DOMAIN, OtherCaptchaFlow):
+        result = await hass.config_entries.flow.async_init(
+            OTHER_DOMAIN, context={"source": SOURCE_USER}
+        )
+    return result["flow_id"]
 
 
 @pytest.mark.parametrize(
-    "flows",
+    "target",
     [
-        pytest.param({}, id="unknown_flow"),
-        pytest.param({FLOW_ID: _tion_flow("code")}, id="tion_flow_not_at_captcha"),
-        pytest.param(
-            {FLOW_ID: {"flow_id": FLOW_ID, "handler": "other", "step_id": "captcha"}},
-            id="other_integration_flow",
-        ),
+        pytest.param(_unknown_flow, id="unknown_flow"),
+        pytest.param(_tion_flow_past_captcha, id="tion_flow_not_at_captcha"),
+        pytest.param(_other_integration_flow, id="other_integration_flow"),
     ],
 )
 @pytest.mark.parametrize("method", ["get", "post"])
 async def test_only_tion_flows_at_captcha_step_are_served(
-    flows: dict[str, dict[str, Any]],
-    method: str,
-    hass: FakeHass,
+    hass: HomeAssistant,
     client: TestClient,
+    flow_id: str,
+    target: Callable[[HomeAssistant, str], Awaitable[str]],
+    method: str,
 ) -> None:
     """Any other flow id is a 404 and is never configured."""
-    hass.config_entries.flow.flows = flows
+    target_id = await target(hass, flow_id)
+    flows = hass.config_entries.flow.async_progress()
 
     response = await client.request(
-        method, captcha_url(FLOW_ID), json={"token": "dD0xtoken"}
+        method, captcha_url(target_id), json={"token": "dD0xtoken"}
     )
 
-    assert response.status == 404
+    assert response.status == HTTPStatus.NOT_FOUND
     # A typed body, so a browser shows the error instead of saving an empty file.
     assert response.content_type == "text/plain"
     assert await response.text() == "404: Not Found"
-    assert hass.config_entries.flow.configured == []
+    assert hass.config_entries.flow.async_progress() == flows
 
 
 @pytest.mark.parametrize(
@@ -174,81 +197,74 @@ async def test_only_tion_flows_at_captcha_step_are_served(
     ],
 )
 async def test_bad_post_body_is_rejected(
-    body: bytes, hass: FakeHass, client: TestClient
+    hass: HomeAssistant, client: TestClient, flow_id: str, body: bytes
 ) -> None:
     """Malformed bodies get 400 and leave the flow waiting."""
     response = await client.post(
-        captcha_url(FLOW_ID),
+        captcha_url(flow_id),
         data=body,
         headers={"Content-Type": "application/json"},
     )
 
-    assert response.status == 400
-    assert hass.config_entries.flow.configured == []
+    assert response.status == HTTPStatus.BAD_REQUEST
+    assert hass.config_entries.flow.async_get(flow_id)["step_id"] == CAPTCHA_STEP_ID
 
 
 async def test_flow_gone_during_configure_is_404(
-    hass: FakeHass, client: TestClient
+    hass: HomeAssistant, client: TestClient, flow_id: str, logins: list[FakeLogin]
 ) -> None:
-    """A flow aborted between the check and the configure call is a 404."""
+    """A flow aborted while the token is being used is a 404."""
+    hold = logins[0].hold = asyncio.Event()
+    post = asyncio.create_task(
+        client.post(captcha_url(flow_id), json={"token": "dD0xtoken"})
+    )
+    await logins[0].held.wait()
 
-    async def gone(flow_id: str, user_input: dict[str, Any]) -> dict[str, Any]:
-        raise UnknownFlow
+    hass.config_entries.flow.async_abort(flow_id)
+    hold.set()
 
-    hass.config_entries.flow.async_configure = gone
-
-    response = await client.post(captcha_url(FLOW_ID), json={"token": "dD0xtoken"})
-
-    assert response.status == 404
+    assert (await post).status == HTTPStatus.NOT_FOUND
 
 
-async def test_concurrent_post_is_rejected(hass: FakeHass, client: TestClient) -> None:
+async def test_concurrent_post_is_rejected(
+    hass: HomeAssistant, client: TestClient, flow_id: str, logins: list[FakeLogin]
+) -> None:
     """A second POST arriving while the first is configuring gets 404."""
-    configure_event = asyncio.Event()
-
-    async def blocking_configure(
-        flow_id: str, user_input: dict[str, Any]
-    ) -> dict[str, Any]:
-        """Block until released."""
-        hass.config_entries.flow.configured.append((flow_id, user_input))
-        await configure_event.wait()
-        hass.config_entries.flow.flows[flow_id] = {
-            **hass.config_entries.flow.flows[flow_id],
-            "step_id": "code",
-        }
-        return hass.config_entries.flow.flows[flow_id]
-
-    hass.config_entries.flow.async_configure = blocking_configure
-
-    # Send first POST and let it start blocking in async_configure
-    first_task = asyncio.create_task(
-        client.post(captcha_url(FLOW_ID), json={"token": "first"})
+    hold = logins[0].hold = asyncio.Event()
+    first = asyncio.create_task(
+        client.post(captcha_url(flow_id), json={"token": "first"})
     )
-    await asyncio.sleep(0.01)
+    await logins[0].held.wait()
 
-    # Send second POST while first is blocked
-    response = await client.post(captcha_url(FLOW_ID), json={"token": "second"})
+    response = await client.post(captcha_url(flow_id), json={"token": "second"})
 
-    assert response.status == 404
-    assert len(hass.config_entries.flow.configured) == 1
-    assert hass.config_entries.flow.configured[0] == (
-        FLOW_ID,
-        {CONF_CAPTCHA_TOKEN: "first"},
-    )
-
-    # Let first POST complete
-    configure_event.set()
-    first_response = await first_task
-    assert first_response.status == 204
+    assert response.status == HTTPStatus.NOT_FOUND
+    hold.set()
+    assert (await first).status == HTTPStatus.NO_CONTENT
+    result = await hass.config_entries.flow.async_configure(flow_id)
+    assert result["step_id"] == "code"
 
 
-def test_register_view_once(hass: FakeHass) -> None:
+def _captcha_routes(hass: HomeAssistant) -> dict[str, Handler]:
+    """Return the handlers of the captcha page by HTTP method."""
+    return {
+        route.method: route.handler
+        for route in hass.http.app.router.routes()
+        if route.resource is not None
+        and route.resource.canonical == TionCaptchaView.url
+    }
+
+
+async def test_register_view_once(hass: HomeAssistant) -> None:
     """Repeated flows register the view only once per run."""
+    assert await async_setup_component(hass, "http", {})
+
     async_register_captcha_view(hass)
+    routes = _captcha_routes(hass)
     async_register_captcha_view(hass)
 
-    assert len(hass.registered) == 1
-    assert isinstance(hass.registered[0], TionCaptchaView)
+    assert {"GET", "POST"} <= routes.keys()
+    assert _captcha_routes(hass) == routes
     assert TionCaptchaView.requires_auth is False
 
 

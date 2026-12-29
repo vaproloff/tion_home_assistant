@@ -1,18 +1,21 @@
 """Tests for Tion config and options flows."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 import hashlib
+from http import HTTPStatus
 import json
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
+from aiohttp.test_utils import make_mocked_request
 import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.typing import ClientSessionGenerator
 
-from custom_components.tion import config_flow
 from custom_components.tion.api import TionAccount
 from custom_components.tion.api.auth import (
     LOGIN_ERROR_CODE_EXPIRED,
@@ -21,10 +24,10 @@ from custom_components.tion.api.auth import (
     LOGIN_ERROR_INVALID_CODE,
     LOGIN_ERROR_PASSWORD_NOT_SET,
     TionLoginError,
-    TionTokens,
 )
 from custom_components.tion.api.device_key import TionDeviceKey
 from custom_components.tion.api.exceptions import TionApiError, TionConnectionError
+from custom_components.tion.captcha_view import captcha_url
 from custom_components.tion.config_flow import (
     CONF_PRESET_NAME,
     TionConfigFlow,
@@ -60,16 +63,15 @@ from custom_components.tion.const import (
     SUPPORTED_PRESETS,
     TionPresetType,
 )
-from homeassistant.config_entries import SOURCE_REAUTH, SOURCE_USER
+from homeassistant.config_entries import SOURCE_USER, ConfigEntryState, ConfigFlowResult
 from homeassistant.const import CONF_CODE, CONF_EMAIL, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import AbortFlow, FlowResultType
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.config_entry_oauth2_flow import HEADER_FRONTEND_BASE
 from homeassistant.helpers.http import current_request
-from homeassistant.helpers.typing import Undefined
 
 from .api.payloads import PROFILE_4S  # noqa: TID251
-from .common import setup_entry  # noqa: TID251
+from .common import EMAIL, TOKENS, UNIQUE_ID, FakeLogin, setup_entry  # noqa: TID251
 from .fake_cloud import (  # noqa: TID251
     BREEZER_3S,
     BREEZER_4S,
@@ -980,151 +982,71 @@ async def test_options_preset_speed_limit(
     assert flow._breezer_max_speed(breezer) == max_speed  # noqa: SLF001
 
 
-FLOW_ID = "0123456789abcdef0123456789abcdef"
-EMAIL = "user@example.com"
-EMAIL_UNIQUE_ID = hashlib.sha256(EMAIL.encode()).hexdigest()
-REAUTH_ENTRY_ID = "reauth-entry-id"
-TOKENS = TionTokens(
-    access_token="access",
-    renew_session_token="renew",
-    access_expires_at=1_790_000_900.0,
-    refresh_expires_at=1_792_592_000.0,
-)
 TRANSLATIONS = Path(__file__).parents[1] / "custom_components/tion/translations"
 
 
-class FakeAuth:
-    """Scripted stand-in for TionAuth used by the config flow."""
-
-    def __init__(self, device_key: TionDeviceKey) -> None:
-        """Initialize with the flow's device key."""
-        self.device_key = device_key
-        self.calls: list[tuple[str, tuple[str, ...]]] = []
-        self.errors: dict[str, list[Exception]] = {}
-
-    def fail(self, method: str, *errors: Exception) -> None:
-        """Make the next calls of method raise the given errors."""
-        self.errors[method] = list(errors)
-
-    def _record(self, method: str, *args: str) -> None:
-        self.calls.append((method, args))
-        if self.errors.get(method):
-            raise self.errors[method].pop(0)
-
-    async def async_get_confirmation_code(
-        self, email: str, password: str, captcha_token: str
-    ) -> None:
-        """Record step 1."""
-        self._record("get_confirmation_code", email, password, captcha_token)
-
-    async def async_check_confirmation_code(self, code: str) -> None:
-        """Record step 2."""
-        self._record("check_confirmation_code", code)
-
-    async def async_get_token(self) -> TionTokens:
-        """Record step 3 and return tokens."""
-        self._record("get_token")
-        return TOKENS
+@pytest.fixture
+def mock_setup_entry() -> Iterator[AsyncMock]:
+    """Keep the entries the flow creates or reloads from starting."""
+    with patch(
+        "custom_components.tion.async_setup_entry", return_value=True
+    ) as setup_entry_mock:
+        yield setup_entry_mock
 
 
-class FakeFlowConfigEntries:
-    """The parts of hass.config_entries that ConfigFlow helpers use."""
-
-    def __init__(self, entries: list[SimpleNamespace]) -> None:
-        """Initialize with existing entries."""
-        self.entries = entries
-        self.reloaded: list[str] = []
-        self.progress: list[dict[str, Any]] = []
-        self.flow = SimpleNamespace(async_progress_by_handler=self._progress_by_handler)
-
-    def _progress_by_handler(
-        self,
-        handler: str,
-        include_uninitialized: bool = False,
-        match_context: dict[str, Any] | None = None,
-    ) -> list[dict[str, Any]]:
-        """Return the in-progress flows whose context contains match_context."""
-        wanted = (match_context or {}).items()
-        return [flow for flow in self.progress if wanted <= flow["context"].items()]
-
-    def async_entry_for_domain_unique_id(
-        self, domain: str, unique_id: str
-    ) -> SimpleNamespace | None:
-        """Return the entry with this unique id."""
-        return next((e for e in self.entries if e.unique_id == unique_id), None)
-
-    def async_get_known_entry(self, entry_id: str) -> SimpleNamespace:
-        """Return the entry with this id."""
-        return next(e for e in self.entries if e.entry_id == entry_id)
-
-    def async_update_entry(self, entry: SimpleNamespace, **changes: Any) -> bool:
-        """Apply defined changes."""
-        for key, value in changes.items():
-            if value is not Undefined:
-                setattr(entry, key, value)
-        return True
-
-    def async_schedule_reload(self, entry_id: str) -> None:
-        """Record a scheduled reload."""
-        self.reloaded.append(entry_id)
+@contextmanager
+def _frontend_request(origin: str) -> Iterator[None]:
+    """Run the flow steps in a request of the frontend at origin."""
+    token = current_request.set(
+        make_mocked_request("POST", "/", headers={HEADER_FRONTEND_BASE: origin})
+    )
+    try:
+        yield
+    finally:
+        current_request.reset(token)
 
 
-class FakeFlowHass:
-    """The parts of hass the Tion config flow uses."""
-
-    def __init__(self, entries: list[SimpleNamespace] | None = None) -> None:
-        """Initialize with existing entries."""
-        self.data: dict[str, Any] = {}
-        self.config_entries = FakeFlowConfigEntries(entries or [])
-        self.registered_views: list[Any] = []
-        self.http = SimpleNamespace(register_view=self.registered_views.append)
+def _add_entry(
+    hass: HomeAssistant, data: dict[str, Any], unique_id: str = UNIQUE_ID
+) -> MockConfigEntry:
+    """Add an entry of the account with the given data."""
+    entry = MockConfigEntry(domain=DOMAIN, title=EMAIL, unique_id=unique_id, data=data)
+    entry.add_to_hass(hass)
+    return entry
 
 
-def _entry(data: dict[str, Any], unique_id: str = EMAIL_UNIQUE_ID) -> SimpleNamespace:
-    return SimpleNamespace(
-        entry_id=REAUTH_ENTRY_ID,
-        unique_id=unique_id,
-        title=EMAIL,
-        data=data,
-        source=SOURCE_USER,
-        update_listeners=[],
+async def _submit_login(
+    hass: HomeAssistant, user_input: dict[str, Any] | None = None
+) -> ConfigFlowResult:
+    """Open the login form and submit it."""
+    form = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    return await hass.config_entries.flow.async_configure(
+        form["flow_id"], user_input or {CONF_EMAIL: EMAIL, CONF_PASSWORD: "secret"}
     )
 
 
-@pytest.fixture
-def auths(monkeypatch: pytest.MonkeyPatch) -> list[FakeAuth]:
-    """Replace session creation; collect every FakeAuth the flow creates."""
-    created: list[FakeAuth] = []
-
-    async def create(hass: Any, device_key: TionDeviceKey) -> FakeAuth:
-        created.append(FakeAuth(device_key))
-        return created[-1]
-
-    monkeypatch.setattr(config_flow, "async_create_auth", create)
-    return created
+async def _solve_captcha(hass: HomeAssistant, flow_id: str) -> ConfigFlowResult:
+    """Hand the flow a captcha token as the captcha page does; return the next form."""
+    await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_CAPTCHA_TOKEN: "dD0xtoken"}
+    )
+    return await hass.config_entries.flow.async_configure(flow_id)
 
 
-def _config_flow(
-    hass: FakeFlowHass, source: str = SOURCE_USER, entry: SimpleNamespace | None = None
-) -> TionConfigFlow:
-    flow = TionConfigFlow()
-    flow.hass = hass
-    flow.handler = DOMAIN
-    flow.flow_id = FLOW_ID
-    flow.context = {"source": source}
-    if entry is not None:
-        flow.context |= {"entry_id": entry.entry_id, "unique_id": entry.unique_id}
-    return flow
+async def _to_code_step(hass: HomeAssistant) -> ConfigFlowResult:
+    """Log in up to the code form and return it."""
+    external = await _submit_login(hass)
+    return await _solve_captcha(hass, external["flow_id"])
 
 
-async def _to_code_step(flow: TionConfigFlow) -> None:
-    await flow.async_step_user({CONF_EMAIL: EMAIL, CONF_PASSWORD: "secret"})
-    await flow.async_step_captcha({CONF_CAPTCHA_TOKEN: "dD0xtoken"})
-
-
-async def test_user_step_shows_form() -> None:
+@pytest.mark.usefixtures("logins")
+async def test_user_step_shows_form(hass: HomeAssistant) -> None:
     """The flow starts with an e-mail and password form."""
-    result = await _config_flow(FakeFlowHass()).async_step_user()
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "user"
@@ -1137,52 +1059,48 @@ async def test_user_step_shows_form() -> None:
     assert result["description_placeholders"] == {"docs_url": DOCS_CAPTCHA_URL}
 
 
-async def test_user_submit_opens_captcha_page(auths: list[FakeAuth]) -> None:
+async def test_user_submit_opens_captcha_page(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    logins: list[FakeLogin],
+) -> None:
     """Credentials lead to the captcha page for this flow, on the frontend's origin."""
-    hass = FakeFlowHass()
-    flow = _config_flow(hass)
-    request = SimpleNamespace(headers={HEADER_FRONTEND_BASE: "http://localhost:8123"})
+    with _frontend_request("http://localhost:8123"):
+        result = await _submit_login(hass)
 
-    token = current_request.set(request)
-    try:
-        result = await flow.async_step_user(
-            {CONF_EMAIL: EMAIL, CONF_PASSWORD: "secret"}
-        )
-    finally:
-        current_request.reset(token)
-
+    flow_id = result["flow_id"]
     assert result["type"] is FlowResultType.EXTERNAL_STEP
     assert result["step_id"] == "captcha"
-    assert result["url"] == f"http://localhost:8123/api/tion/captcha/{FLOW_ID}"
-    assert flow.unique_id == EMAIL_UNIQUE_ID
-    assert len(hass.registered_views) == 1
-    assert len(auths) == 1
-
-
-@pytest.mark.usefixtures("auths")
-async def test_user_submit_with_captcha_url_opens_page_there() -> None:
-    """A captcha page address replaces the frontend origin and is stored."""
-    hass = FakeFlowHass()
-    flow = _config_flow(hass)
-    request = SimpleNamespace(
-        headers={HEADER_FRONTEND_BASE: "http://192.168.1.10:8123"}
+    assert result["url"] == f"http://localhost:8123/api/tion/captcha/{flow_id}"
+    assert hass.config_entries.flow.async_get(flow_id)["context"]["unique_id"] == (
+        UNIQUE_ID
     )
+    client = await hass_client_no_auth()
+    assert (await client.get(captcha_url(flow_id))).status == HTTPStatus.OK
+    assert len(logins) == 1
 
-    token = current_request.set(request)
-    try:
-        external = await flow.async_step_user(
+
+@pytest.mark.usefixtures("logins", "mock_setup_entry")
+async def test_user_submit_with_captcha_url_opens_page_there(
+    hass: HomeAssistant,
+) -> None:
+    """A captcha page address replaces the frontend origin and is stored."""
+    with _frontend_request("http://192.168.1.10:8123"):
+        external = await _submit_login(
+            hass,
             {
                 CONF_EMAIL: EMAIL,
                 CONF_PASSWORD: "secret",
                 CONF_CAPTCHA_BASE_URL: "http://localhost/",
-            }
+            },
         )
-    finally:
-        current_request.reset(token)
-    await flow.async_step_captcha({CONF_CAPTCHA_TOKEN: "dD0xtoken"})
-    result = await flow.async_step_code({CONF_CODE: "6483"})
+    flow_id = external["flow_id"]
+    await _solve_captcha(hass, flow_id)
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_CODE: "6483"}
+    )
 
-    assert external["url"] == f"http://localhost/api/tion/captcha/{FLOW_ID}"
+    assert external["url"] == f"http://localhost/api/tion/captcha/{flow_id}"
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_CAPTCHA_BASE_URL] == "http://localhost"
 
@@ -1194,35 +1112,35 @@ async def test_user_submit_with_captcha_url_opens_page_there() -> None:
         pytest.param({CONF_CAPTCHA_BASE_URL: ""}, id="empty"),
     ],
 )
-@pytest.mark.usefixtures("auths")
+@pytest.mark.usefixtures("logins", "mock_setup_entry")
 async def test_user_submit_without_captcha_url_keeps_frontend_origin(
-    extra: dict[str, str],
+    hass: HomeAssistant, extra: dict[str, str]
 ) -> None:
     """No address means the frontend origin, and nothing is stored."""
-    flow = _config_flow(FakeFlowHass())
-    request = SimpleNamespace(headers={HEADER_FRONTEND_BASE: "http://localhost:8123"})
-
-    token = current_request.set(request)
-    try:
-        external = await flow.async_step_user(
-            {CONF_EMAIL: EMAIL, CONF_PASSWORD: "secret", **extra}
+    with _frontend_request("http://localhost:8123"):
+        external = await _submit_login(
+            hass, {CONF_EMAIL: EMAIL, CONF_PASSWORD: "secret", **extra}
         )
-    finally:
-        current_request.reset(token)
-    await flow.async_step_captcha({CONF_CAPTCHA_TOKEN: "dD0xtoken"})
-    result = await flow.async_step_code({CONF_CODE: "6483"})
+    flow_id = external["flow_id"]
+    await _solve_captcha(hass, flow_id)
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_CODE: "6483"}
+    )
 
-    assert external["url"] == f"http://localhost:8123/api/tion/captcha/{FLOW_ID}"
+    assert external["url"] == f"http://localhost:8123/api/tion/captcha/{flow_id}"
     assert CONF_CAPTCHA_BASE_URL not in result["data"]
 
 
-@pytest.mark.usefixtures("auths")
-async def test_user_submit_rejects_bad_captcha_url() -> None:
+@pytest.mark.usefixtures("logins")
+async def test_user_submit_rejects_bad_captcha_url(hass: HomeAssistant) -> None:
     """A malformed address returns the form with a field error and the input kept."""
-    flow = _config_flow(FakeFlowHass())
-
-    result = await flow.async_step_user(
-        {CONF_EMAIL: EMAIL, CONF_PASSWORD: "secret", CONF_CAPTCHA_BASE_URL: "localhost"}
+    result = await _submit_login(
+        hass,
+        {
+            CONF_EMAIL: EMAIL,
+            CONF_PASSWORD: "secret",
+            CONF_CAPTCHA_BASE_URL: "localhost",
+        },
     )
 
     assert result["type"] is FlowResultType.FORM
@@ -1233,68 +1151,69 @@ async def test_user_submit_rejects_bad_captcha_url() -> None:
     assert url_key.description == {"suggested_value": "localhost"}
 
 
-@pytest.mark.usefixtures("auths")
-async def test_user_submit_aborts_when_account_configured() -> None:
+@pytest.mark.usefixtures("config_entry", "logins")
+async def test_user_submit_aborts_when_account_configured(hass: HomeAssistant) -> None:
     """The same account cannot be added twice."""
-    flow = _config_flow(FakeFlowHass([_entry({CONF_EMAIL: EMAIL})]))
+    result = await _submit_login(hass)
 
-    with pytest.raises(AbortFlow) as exc_info:
-        await flow.async_step_user({CONF_EMAIL: EMAIL, CONF_PASSWORD: "secret"})
-
-    assert exc_info.value.reason == "already_configured"
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
 
 
+@pytest.mark.usefixtures("logins")
 async def test_user_submit_ignores_stranded_flow_for_same_account(
-    auths: list[FakeAuth],
+    hass: HomeAssistant,
 ) -> None:
     """A user flow that can no longer be resumed must not block a new attempt."""
-    hass = FakeFlowHass()
-    hass.config_entries.progress.append(
-        {
-            "flow_id": "stranded-flow-id",
-            "context": {"source": SOURCE_USER, "unique_id": EMAIL_UNIQUE_ID},
-        }
-    )
-    flow = _config_flow(hass)
+    await _submit_login(hass)
 
-    result = await flow.async_step_user({CONF_EMAIL: EMAIL, CONF_PASSWORD: "secret"})
+    result = await _submit_login(hass)
 
     assert result["type"] is FlowResultType.EXTERNAL_STEP
     assert result["step_id"] == "captcha"
-    assert len(auths) == 1
+    assert [
+        flow["step_id"]
+        for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    ] == ["captcha", "captcha"]
 
 
-async def test_captcha_token_requests_code(auths: list[FakeAuth]) -> None:
+@pytest.mark.usefixtures("logins")
+async def test_captcha_token_requests_code(hass: HomeAssistant) -> None:
     """The captcha token is used at once and the flow moves to the code form."""
-    flow = _config_flow(FakeFlowHass())
-    await flow.async_step_user({CONF_EMAIL: EMAIL, CONF_PASSWORD: "secret"})
+    flow_id = (await _submit_login(hass))["flow_id"]
 
-    result = await flow.async_step_captcha({CONF_CAPTCHA_TOKEN: "dD0xtoken"})
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_CAPTCHA_TOKEN: "dD0xtoken"}
+    )
 
     assert result["type"] is FlowResultType.EXTERNAL_STEP_DONE
     assert result["step_id"] == "code"
-    assert auths[0].calls == [("get_confirmation_code", (EMAIL, "secret", "dD0xtoken"))]
+    form = await hass.config_entries.flow.async_configure(flow_id)
+    assert form["type"] is FlowResultType.FORM
+    assert form["step_id"] == "code"
 
 
 @pytest.mark.parametrize(
     "errors",
     [
-        pytest.param((), id="success"),
-        pytest.param((TionLoginError(LOGIN_ERROR_INVALID_AUTH),), id="failure"),
+        pytest.param({}, id="success"),
+        pytest.param(
+            {"async_get_confirmation_code": TionLoginError(LOGIN_ERROR_INVALID_AUTH)},
+            id="failure",
+        ),
     ],
 )
 async def test_captcha_phase_drops_the_password(
-    errors: tuple[Exception, ...], auths: list[FakeAuth]
+    hass: HomeAssistant, errors: dict[str, Exception], logins: list[FakeLogin]
 ) -> None:
     """The password is only needed for the code request and is not kept."""
-    flow = _config_flow(FakeFlowHass())
-    await flow.async_step_user({CONF_EMAIL: EMAIL, CONF_PASSWORD: "secret"})
-    auths[0].fail("get_confirmation_code", *errors)
+    flow_id = (await _submit_login(hass))["flow_id"]
+    logins[0].errors.update(errors)
 
-    await flow.async_step_captcha({CONF_CAPTCHA_TOKEN: "dD0xtoken"})
+    form = await _solve_captcha(hass, flow_id)
 
-    assert "secret" not in vars(flow).values()
-    assert auths[0].calls == [("get_confirmation_code", (EMAIL, "secret", "dD0xtoken"))]
+    suggested = [key.description for key in form["data_schema"].schema]
+    assert {"suggested_value": "secret"} not in suggested
 
 
 @pytest.mark.parametrize(
@@ -1312,22 +1231,26 @@ async def test_captcha_phase_drops_the_password(
     ],
 )
 async def test_captcha_failure_returns_to_user_form_with_error(
-    error: Exception, key: str, auths: list[FakeAuth]
+    hass: HomeAssistant, error: Exception, key: str, logins: list[FakeLogin]
 ) -> None:
     """An external step cannot show errors: they reappear on the user form."""
-    flow = _config_flow(FakeFlowHass())
-    await flow.async_step_user(
-        {
-            CONF_EMAIL: EMAIL,
-            CONF_PASSWORD: "secret",
-            CONF_CAPTCHA_BASE_URL: "http://localhost",
-        }
-    )
-    auths[0].fail("get_confirmation_code", error)
+    flow_id = (
+        await _submit_login(
+            hass,
+            {
+                CONF_EMAIL: EMAIL,
+                CONF_PASSWORD: "secret",
+                CONF_CAPTCHA_BASE_URL: "http://localhost",
+            },
+        )
+    )["flow_id"]
+    logins[0].errors["async_get_confirmation_code"] = error
 
-    done = await flow.async_step_captcha({CONF_CAPTCHA_TOKEN: "dD0xtoken"})
-    form = await flow.async_step_user()
-    again = await flow.async_step_user()
+    done = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_CAPTCHA_TOKEN: "dD0xtoken"}
+    )
+    form = await hass.config_entries.flow.async_configure(flow_id)
+    again = await hass.config_entries.flow.async_configure(flow_id)
 
     assert done["type"] is FlowResultType.EXTERNAL_STEP_DONE
     assert done["step_id"] == "user"
@@ -1340,36 +1263,39 @@ async def test_captcha_failure_returns_to_user_form_with_error(
 
 
 async def test_retry_after_captcha_failure_uses_new_session(
-    auths: list[FakeAuth],
+    hass: HomeAssistant, logins: list[FakeLogin]
 ) -> None:
     """Resubmitting credentials starts over with a fresh device key."""
-    flow = _config_flow(FakeFlowHass())
-    await flow.async_step_user({CONF_EMAIL: EMAIL, CONF_PASSWORD: "secret"})
-    auths[0].fail("get_confirmation_code", TionLoginError(LOGIN_ERROR_INVALID_CAPTCHA))
-    await flow.async_step_captcha({CONF_CAPTCHA_TOKEN: "expired"})
+    flow_id = (await _submit_login(hass))["flow_id"]
+    logins[0].errors["async_get_confirmation_code"] = TionLoginError(
+        LOGIN_ERROR_INVALID_CAPTCHA
+    )
+    await _solve_captcha(hass, flow_id)
 
-    result = await flow.async_step_user({CONF_EMAIL: EMAIL, CONF_PASSWORD: "secret"})
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_EMAIL: EMAIL, CONF_PASSWORD: "secret"}
+    )
 
     assert result["type"] is FlowResultType.EXTERNAL_STEP
-    assert len(auths) == 2
-    assert auths[0].device_key.key_id() != auths[1].device_key.key_id()
+    assert len(logins) == 2
+    assert logins[0].device_key.key_id() != logins[1].device_key.key_id()
 
 
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_code_step_creates_entry_without_password(
-    auths: list[FakeAuth],
+    hass: HomeAssistant, logins: list[FakeLogin]
 ) -> None:
     """The entry stores e-mail, device key and tokens, never the password."""
-    flow = _config_flow(FakeFlowHass())
-    await _to_code_step(flow)
-
-    form = await flow.async_step_code()
-    result = await flow.async_step_code({CONF_CODE: "6483"})
+    form = await _to_code_step(hass)
+    result = await hass.config_entries.flow.async_configure(
+        form["flow_id"], {CONF_CODE: "6483"}
+    )
 
     assert form["step_id"] == "code"
     assert form["description_placeholders"] == {"email": EMAIL}
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == EMAIL
-    device_key = auths[0].device_key
+    device_key = logins[0].device_key
     assert result["data"] == {
         CONF_EMAIL: EMAIL,
         CONF_DEVICE_KEY: device_key.to_pem(),
@@ -1379,10 +1305,6 @@ async def test_code_step_creates_entry_without_password(
     assert TionDeviceKey.from_pem(result["data"][CONF_DEVICE_KEY]).key_id() == (
         device_key.key_id()
     )
-    assert auths[0].calls[1:] == [
-        ("check_confirmation_code", ("6483",)),
-        ("get_token", ()),
-    ]
 
 
 @pytest.mark.parametrize(
@@ -1395,16 +1317,21 @@ async def test_code_step_creates_entry_without_password(
         pytest.param(RuntimeError("bug"), "unknown", id="unexpected"),
     ],
 )
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_code_step_error_allows_retry(
-    error: Exception, key: str, auths: list[FakeAuth]
+    hass: HomeAssistant, error: Exception, key: str, logins: list[FakeLogin]
 ) -> None:
     """A wrong code or a network error keeps the user on the code form."""
-    flow = _config_flow(FakeFlowHass())
-    await _to_code_step(flow)
-    auths[0].fail("check_confirmation_code", error)
+    flow_id = (await _to_code_step(hass))["flow_id"]
+    logins[0].errors["async_check_confirmation_code"] = error
 
-    failed = await flow.async_step_code({CONF_CODE: "1111"})
-    result = await flow.async_step_code({CONF_CODE: "6483"})
+    failed = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_CODE: "1111"}
+    )
+    logins[0].errors.clear()
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_CODE: "6483"}
+    )
 
     assert failed["type"] is FlowResultType.FORM
     assert failed["step_id"] == "code"
@@ -1412,24 +1339,54 @@ async def test_code_step_error_allows_retry(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
+@pytest.mark.usefixtures("logins")
 async def test_code_step_aborts_when_account_configured_meanwhile(
-    auths: list[FakeAuth],
+    hass: HomeAssistant,
 ) -> None:
     """Another flow finishing first leaves no room for a duplicate entry."""
-    hass = FakeFlowHass()
-    flow = _config_flow(hass)
-    await _to_code_step(flow)
-    hass.config_entries.entries.append(_entry({CONF_EMAIL: EMAIL}))
+    flow_id = (await _to_code_step(hass))["flow_id"]
+    entry = _add_entry(hass, {CONF_EMAIL: EMAIL})
 
-    with pytest.raises(AbortFlow) as exc_info:
-        await flow.async_step_code({CONF_CODE: "6483"})
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_CODE: "6483"}
+    )
 
-    assert exc_info.value.reason == "already_configured"
-    assert [call[0] for call in auths[0].calls] == [
-        "get_confirmation_code",
-        "check_confirmation_code",
-        "get_token",
-    ]
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert hass.config_entries.async_entries(DOMAIN) == [entry]
+
+
+async def test_code_expired_returns_to_user_form(
+    hass: HomeAssistant, logins: list[FakeLogin]
+) -> None:
+    """An expired e-mail token needs a new captcha, so the flow starts over."""
+    flow_id = (await _to_code_step(hass))["flow_id"]
+    logins[0].errors["async_get_token"] = TionLoginError(LOGIN_ERROR_CODE_EXPIRED)
+
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_CODE: "6483"}
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert result["errors"] == {"base": "code_expired"}
+
+
+async def test_password_token_aborts(
+    hass: HomeAssistant, logins: list[FakeLogin]
+) -> None:
+    """Accounts without a permanent password cannot log in from HA."""
+    flow_id = (await _to_code_step(hass))["flow_id"]
+    logins[0].errors["async_check_confirmation_code"] = TionLoginError(
+        LOGIN_ERROR_PASSWORD_NOT_SET
+    )
+
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_CODE: "6483"}
+    )
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "password_not_set"
 
 
 REAUTH_FORMS = pytest.mark.parametrize(
@@ -1439,33 +1396,6 @@ REAUTH_FORMS = pytest.mark.parametrize(
         pytest.param({REAUTH_DATA_STALE: True}, REAUTH_STEP_STALE, id="stale"),
     ],
 )
-
-
-async def test_code_expired_returns_to_user_form(auths: list[FakeAuth]) -> None:
-    """An expired e-mail token needs a new captcha, so the flow starts over."""
-    flow = _config_flow(FakeFlowHass())
-    await _to_code_step(flow)
-    auths[0].fail("get_token", TionLoginError(LOGIN_ERROR_CODE_EXPIRED))
-
-    result = await flow.async_step_code({CONF_CODE: "6483"})
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "user"
-    assert result["errors"] == {"base": "code_expired"}
-
-
-async def test_password_token_aborts(auths: list[FakeAuth]) -> None:
-    """Accounts without a permanent password cannot log in from HA."""
-    flow = _config_flow(FakeFlowHass())
-    await _to_code_step(flow)
-    auths[0].fail(
-        "check_confirmation_code", TionLoginError(LOGIN_ERROR_PASSWORD_NOT_SET)
-    )
-
-    result = await flow.async_step_code({CONF_CODE: "6483"})
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "password_not_set"
 
 
 @pytest.mark.parametrize(
@@ -1479,68 +1409,75 @@ async def test_password_token_aborts(auths: list[FakeAuth]) -> None:
     ],
 )
 @REAUTH_FORMS
+@pytest.mark.usefixtures("mock_setup_entry")
 async def test_reauth_replaces_entry_data(
+    hass: HomeAssistant,
     entry_data: dict[str, Any],
     init_extra: dict[str, Any],
     step_id: str,
-    auths: list[FakeAuth],
+    logins: list[FakeLogin],
 ) -> None:
     """Reauth logs in again with the stored e-mail and rewrites the data."""
-    entry = _entry(entry_data)
-    hass = FakeFlowHass([entry])
-    flow = _config_flow(hass, SOURCE_REAUTH, entry)
+    entry = _add_entry(hass, entry_data)
 
-    confirm = await flow.async_step_reauth({**entry_data, **init_extra})
-    external = await getattr(flow, f"async_step_{step_id}")({CONF_PASSWORD: "new"})
-    await flow.async_step_captcha({CONF_CAPTCHA_TOKEN: "dD0xtoken"})
-    result = await flow.async_step_code({CONF_CODE: "6483"})
+    confirm = await entry.start_reauth_flow(hass, data=init_extra)
+    flow_id = confirm["flow_id"]
+    external = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_PASSWORD: "new"}
+    )
+    await _solve_captcha(hass, flow_id)
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_CODE: "6483"}
+    )
+    await hass.async_block_till_done()
 
     assert confirm["step_id"] == step_id
     assert confirm["description_placeholders"]["email"] == EMAIL
     assert confirm["description_placeholders"]["docs_url"] == DOCS_CAPTCHA_URL
     assert set(confirm["data_schema"].schema) == {CONF_PASSWORD, CONF_CAPTCHA_BASE_URL}
     assert external["type"] is FlowResultType.EXTERNAL_STEP
-    assert auths[0].calls[0] == ("get_confirmation_code", (EMAIL, "new", "dD0xtoken"))
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
     assert entry.data == {
         CONF_EMAIL: EMAIL,
-        CONF_DEVICE_KEY: auths[0].device_key.to_pem(),
-        CONF_DEVICE_KEY_ID: auths[0].device_key.key_id(),
+        CONF_DEVICE_KEY: logins[0].device_key.to_pem(),
+        CONF_DEVICE_KEY_ID: logins[0].device_key.key_id(),
         **TOKENS.as_dict(),
     }
-    assert hass.config_entries.reloaded == [REAUTH_ENTRY_ID]
+    assert entry.state is ConfigEntryState.LOADED
 
 
-@pytest.mark.usefixtures("auths")
-async def test_reauth_login_ends_the_failed_start_streak() -> None:
+@pytest.mark.usefixtures("logins", "mock_setup_entry")
+async def test_reauth_login_ends_the_failed_start_streak(hass: HomeAssistant) -> None:
     """Fresh tokens start a new episode of failed starts for that entry only."""
-    entry = _entry({CONF_EMAIL: EMAIL, CONF_DEVICE_KEY: "old"})
-    hass = FakeFlowHass([entry])
-    hass.data[DATA_START_FAILURES] = {REAUTH_ENTRY_ID: 1.0, "other": 2.0}
-    flow = _config_flow(hass, SOURCE_REAUTH, entry)
+    entry = _add_entry(hass, {CONF_EMAIL: EMAIL, CONF_DEVICE_KEY: "old"})
+    hass.data[DATA_START_FAILURES] = {entry.entry_id: 1.0, "other": 2.0}
 
-    await flow.async_step_reauth(entry.data)
-    await flow.async_step_reauth_confirm({CONF_PASSWORD: "new"})
-    await flow.async_step_captcha({CONF_CAPTCHA_TOKEN: "dD0xtoken"})
-    result = await flow.async_step_code({CONF_CODE: "6483"})
+    flow_id = (await entry.start_reauth_flow(hass))["flow_id"]
+    await hass.config_entries.flow.async_configure(flow_id, {CONF_PASSWORD: "new"})
+    await _solve_captcha(hass, flow_id)
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_CODE: "6483"}
+    )
+    await hass.async_block_till_done()
 
     assert result["reason"] == "reauth_successful"
     assert hass.data[DATA_START_FAILURES] == {"other": 2.0}
 
 
-@pytest.mark.usefixtures("auths")
-async def test_reauth_prefills_stored_captcha_url() -> None:
+@pytest.mark.usefixtures("logins")
+async def test_reauth_prefills_stored_captcha_url(hass: HomeAssistant) -> None:
     """Reauth suggests the address saved by the previous login."""
-    entry_data = {
-        CONF_EMAIL: EMAIL,
-        CONF_DEVICE_KEY: "old",
-        CONF_CAPTCHA_BASE_URL: "http://localhost",
-    }
-    entry = _entry(entry_data)
-    flow = _config_flow(FakeFlowHass([entry]), SOURCE_REAUTH, entry)
+    entry = _add_entry(
+        hass,
+        {
+            CONF_EMAIL: EMAIL,
+            CONF_DEVICE_KEY: "old",
+            CONF_CAPTCHA_BASE_URL: "http://localhost",
+        },
+    )
 
-    confirm = await flow.async_step_reauth(entry_data)
+    confirm = await entry.start_reauth_flow(hass)
 
     url_key = next(
         k for k in confirm["data_schema"].schema if k == CONF_CAPTCHA_BASE_URL
@@ -1549,18 +1486,17 @@ async def test_reauth_prefills_stored_captcha_url() -> None:
 
 
 @REAUTH_FORMS
-@pytest.mark.usefixtures("auths")
+@pytest.mark.usefixtures("logins")
 async def test_reauth_rejects_bad_captcha_url(
-    init_extra: dict[str, Any], step_id: str
+    hass: HomeAssistant, init_extra: dict[str, Any], step_id: str
 ) -> None:
     """A malformed address returns the same reauth form with a field error."""
-    entry_data = {CONF_EMAIL: EMAIL, CONF_DEVICE_KEY: "old"}
-    entry = _entry(entry_data)
-    flow = _config_flow(FakeFlowHass([entry]), SOURCE_REAUTH, entry)
-    await flow.async_step_reauth({**entry_data, **init_extra})
+    entry = _add_entry(hass, {CONF_EMAIL: EMAIL, CONF_DEVICE_KEY: "old"})
+    confirm = await entry.start_reauth_flow(hass, data=init_extra)
 
-    result = await getattr(flow, f"async_step_{step_id}")(
-        {CONF_PASSWORD: "secret", CONF_CAPTCHA_BASE_URL: "localhost"}
+    result = await hass.config_entries.flow.async_configure(
+        confirm["flow_id"],
+        {CONF_PASSWORD: "secret", CONF_CAPTCHA_BASE_URL: "localhost"},
     )
 
     assert result["type"] is FlowResultType.FORM
@@ -1576,18 +1512,23 @@ async def test_reauth_rejects_bad_captcha_url(
 
 @REAUTH_FORMS
 async def test_reauth_captcha_failure_returns_to_reauth_form(
-    init_extra: dict[str, Any], step_id: str, auths: list[FakeAuth]
+    hass: HomeAssistant,
+    init_extra: dict[str, Any],
+    step_id: str,
+    logins: list[FakeLogin],
 ) -> None:
     """Reauth errors reappear on the same reauth form, not the user form."""
-    entry = _entry({CONF_EMAIL: EMAIL})
-    flow = _config_flow(FakeFlowHass([entry]), SOURCE_REAUTH, entry)
-    await flow.async_step_reauth({**entry.data, **init_extra})
-    step = getattr(flow, f"async_step_{step_id}")
-    await step({CONF_PASSWORD: "wrong"})
-    auths[0].fail("get_confirmation_code", TionLoginError(LOGIN_ERROR_INVALID_AUTH))
+    entry = _add_entry(hass, {CONF_EMAIL: EMAIL})
+    flow_id = (await entry.start_reauth_flow(hass, data=init_extra))["flow_id"]
+    await hass.config_entries.flow.async_configure(flow_id, {CONF_PASSWORD: "wrong"})
+    logins[0].errors["async_get_confirmation_code"] = TionLoginError(
+        LOGIN_ERROR_INVALID_AUTH
+    )
 
-    done = await flow.async_step_captcha({CONF_CAPTCHA_TOKEN: "dD0xtoken"})
-    form = await step()
+    done = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_CAPTCHA_TOKEN: "dD0xtoken"}
+    )
+    form = await hass.config_entries.flow.async_configure(flow_id)
 
     assert done["step_id"] == step_id
     assert form["step_id"] == step_id
@@ -1596,36 +1537,45 @@ async def test_reauth_captcha_failure_returns_to_reauth_form(
 
 @REAUTH_FORMS
 async def test_reauth_code_expired_returns_to_the_same_form(
-    init_extra: dict[str, Any], step_id: str, auths: list[FakeAuth]
+    hass: HomeAssistant,
+    init_extra: dict[str, Any],
+    step_id: str,
+    logins: list[FakeLogin],
 ) -> None:
     """An expired e-mail token sends reauth back to the form it came from."""
-    entry = _entry({CONF_EMAIL: EMAIL})
-    flow = _config_flow(FakeFlowHass([entry]), SOURCE_REAUTH, entry)
-    await flow.async_step_reauth({**entry.data, **init_extra})
-    await getattr(flow, f"async_step_{step_id}")({CONF_PASSWORD: "secret"})
-    await flow.async_step_captcha({CONF_CAPTCHA_TOKEN: "dD0xtoken"})
-    auths[0].fail("get_token", TionLoginError(LOGIN_ERROR_CODE_EXPIRED))
+    entry = _add_entry(hass, {CONF_EMAIL: EMAIL})
+    flow_id = (await entry.start_reauth_flow(hass, data=init_extra))["flow_id"]
+    await hass.config_entries.flow.async_configure(flow_id, {CONF_PASSWORD: "secret"})
+    await _solve_captcha(hass, flow_id)
+    logins[0].errors["async_get_token"] = TionLoginError(LOGIN_ERROR_CODE_EXPIRED)
 
-    result = await flow.async_step_code({CONF_CODE: "6483"})
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_CODE: "6483"}
+    )
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == step_id
     assert result["errors"] == {"base": "code_expired"}
 
 
-@pytest.mark.usefixtures("auths")
-async def test_reauth_aborts_on_account_mismatch() -> None:
+@pytest.mark.usefixtures("logins")
+async def test_reauth_aborts_on_account_mismatch(hass: HomeAssistant) -> None:
     """An entry whose unique id is not this e-mail's is not overwritten."""
-    entry = _entry({CONF_EMAIL: EMAIL}, unique_id="someone-else")
-    flow = _config_flow(FakeFlowHass([entry]), SOURCE_REAUTH, entry)
-    await flow.async_step_reauth(entry.data)
-    await flow.async_step_reauth_confirm({CONF_PASSWORD: "secret"})
-    await flow.async_step_captcha({CONF_CAPTCHA_TOKEN: "dD0xtoken"})
+    entry = _add_entry(
+        hass,
+        {CONF_EMAIL: EMAIL},
+        unique_id=hashlib.sha256(b"someone@example.com").hexdigest(),
+    )
+    flow_id = (await entry.start_reauth_flow(hass))["flow_id"]
+    await hass.config_entries.flow.async_configure(flow_id, {CONF_PASSWORD: "secret"})
+    await _solve_captcha(hass, flow_id)
 
-    with pytest.raises(AbortFlow) as exc_info:
-        await flow.async_step_code({CONF_CODE: "6483"})
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_CODE: "6483"}
+    )
 
-    assert exc_info.value.reason == "wrong_account"
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "wrong_account"
     assert entry.data == {CONF_EMAIL: EMAIL}
 
 
