@@ -12,9 +12,9 @@ from .api import Breezer, Station
 from .coordinator import TionConfigEntry, TionCoordinator
 from .entity import TionEntity, TionRoomAutoEntity, device_views
 
-# Only MagicAir stations get the room auto mode switch, as before v4.
 PARALLEL_UPDATES = 0
 
+# Only MagicAir stations get the room auto mode switch, as before v4.
 AUTO_MODE_PRODUCTS = frozenset({"bs3xx_rf", "bs4xx_rf"})
 
 
