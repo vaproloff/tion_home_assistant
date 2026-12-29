@@ -252,7 +252,7 @@
   StateSnapshot({
     'attributes': ReadOnlyDict({
       <ClimateEntityStateAttribute.CURRENT_TEMPERATURE: 'current_temperature'>: 20,
-      <ClimateEntityStateAttribute.FAN_MODE: 'fan_mode'>: None,
+      <ClimateEntityStateAttribute.FAN_MODE: 'fan_mode'>: '2',
       <ClimateEntityCapabilityAttribute.FAN_MODES: 'fan_modes'>: list([
         '1',
         '2',

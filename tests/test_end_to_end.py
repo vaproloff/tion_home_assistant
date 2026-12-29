@@ -228,7 +228,7 @@ PID_MAY_TURN_OFF = pytest.mark.parametrize(
 # The state, the fan mode and whether PID drives the breezer.
 HELD = ("off", "local_pid", False)
 AT_6 = ("fan_only", "6", False)
-STOPPED = ("off", None, False)
+OFF_AT_6 = ("off", "6", False)
 
 
 async def _set_preset_mode(hass: HomeAssistant, preset_mode: str) -> None:
@@ -355,7 +355,7 @@ async def test_turned_on_in_the_app(hass: HomeAssistant, broker: FakeBroker) -> 
     broker.last.report(ON, command_id=APP_COMMAND)
     broker.last.report(OFF, command_id=broker.last.request_ids("dpu")[-1])
     await _pid_interval_passes(hass)
-    assert _regime(hass) == STOPPED
+    assert _regime(hass) == OFF_AT_6
 
 
 async def _time_out(broker: FakeBroker, call: asyncio.Task[None], command: int) -> None:

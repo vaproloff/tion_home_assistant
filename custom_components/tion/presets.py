@@ -2,8 +2,8 @@
 
 A preset is a named fan regime of one breezer: a fixed speed, or local PID within
 its own speed limits. Applying a preset remembers the regime it replaced (the
-baseline): a speed with the power state, or local PID. Leaving the preset returns
-to the baseline. Pure logic: the climate entity sends the commands.
+baseline): a speed or local PID. Leaving the preset returns to the baseline. The
+power is not a preset's business. Pure logic: the climate entity sends the commands.
 """
 
 from collections.abc import Mapping
@@ -23,7 +23,7 @@ from .const import (
 
 @dataclass(frozen=True, slots=True)
 class ManualPreset:
-    """Run the breezer at a fixed speed; applying it turns the breezer on."""
+    """Run the breezer at a fixed speed."""
 
     speed: int
 
@@ -67,17 +67,14 @@ def visible_presets(
 
 @dataclass(frozen=True, slots=True)
 class SpeedBaseline:
-    """The breezer ran at this speed (None if unknown), on or off."""
+    """The breezer ran at this speed (None if unknown)."""
 
     speed: int | None
-    is_on: bool
 
 
 @dataclass(frozen=True, slots=True)
 class PidBaseline:
     """Local PID ran, or waited for the breezer to be turned on."""
-
-    is_on: bool = True
 
 
 type Baseline = SpeedBaseline | PidBaseline
@@ -86,12 +83,8 @@ type Baseline = SpeedBaseline | PidBaseline
 def baseline_to_storage(baseline: Baseline) -> dict[str, Any]:
     """Serialize a baseline for the climate entity's restore data."""
     if isinstance(baseline, PidBaseline):
-        return {"type": TionPresetType.LOCAL_PID.value, "is_on": baseline.is_on}
-    return {
-        "type": TionPresetType.MANUAL.value,
-        "speed": baseline.speed,
-        "is_on": baseline.is_on,
-    }
+        return {"type": TionPresetType.LOCAL_PID.value}
+    return {"type": TionPresetType.MANUAL.value, "speed": baseline.speed}
 
 
 def baseline_from_storage(data: Mapping[str, Any] | None) -> Baseline | None:
@@ -100,15 +93,13 @@ def baseline_from_storage(data: Mapping[str, Any] | None) -> Baseline | None:
         return None
     match data.get("type"):
         case TionPresetType.LOCAL_PID:
-            return PidBaseline(data.get("is_on") is not False)
+            return PidBaseline()
         case TionPresetType.MANUAL:
             speed = data.get("speed")
-            is_on = data.get("is_on")
-            if isinstance(is_on, bool) and (
-                speed is None
-                or (isinstance(speed, int) and not isinstance(speed, bool))
+            if speed is None or (
+                isinstance(speed, int) and not isinstance(speed, bool)
             ):
-                return SpeedBaseline(speed, is_on)
+                return SpeedBaseline(speed)
     return None
 
 

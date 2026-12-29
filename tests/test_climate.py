@@ -515,6 +515,8 @@ ECO_MAY_TURN_OFF = {
         BREEZER_4S: {"eco": {"type": "local_pid", "min_speed": 0, "max_speed": 2}}
     }
 }
+AT_1 = _command(BREEZER_4S, (140, DPKind.INT, 1))
+AT_3 = _command(BREEZER_4S, (140, DPKind.INT, 3))
 ON_AT_1 = _command(BREEZER_4S, (70, DPKind.BOOL, True), (140, DPKind.INT, 1))
 ON_AT_3 = _command(BREEZER_4S, (70, DPKind.BOOL, True), (140, DPKind.INT, 3))
 LEAVE_ROOM_AUTO = ("auto_control", (BEDROOM_ID, {"enabled": False}))
@@ -651,6 +653,7 @@ async def test_leaving_local_pid_stops_it(
 OFF = _command(BREEZER_4S, (70, DPKind.BOOL, False))
 HELD = ("local_pid", False, "inactive")
 RUNNING = ("local_pid", True, "running")
+THREE = ("3", False, "inactive")
 FOUR = ("4", False, "inactive")
 
 
@@ -695,10 +698,6 @@ async def _take(hass: HomeAssistant, *steps: str) -> None:
     for step in steps:
         await actions.get(step, partial(_preset, hass, step))()
         await hass.async_block_till_done()
-
-
-OFF_AT_3 = _command(BREEZER_4S, (70, DPKind.BOOL, False), (140, DPKind.INT, 3))
-STOPPED = (None, False, "inactive")
 
 
 def _seen(cloud: FakeTionCloud, device_id: str, values: Mapping[int, DPValue]) -> None:
@@ -811,7 +810,11 @@ async def test_turning_on_in_the_app_ends_held_pid(
     )
 
     cloud.app_command(BREEZER_4S, dps(PROFILE_4S, on_off=False))
-    assert (_pid_state(hass), _preset_mode(hass)) == (STOPPED, "none")
+    assert hass.states.get(CLIMATE_4S).state == "off"
+    assert (_pid_state(hass), _preset_mode(hass)) == (
+        (speed, False, "inactive"),
+        "none",
+    )
 
 
 @pytest.mark.parametrize("pick", ["pid", "eco"])
@@ -848,7 +851,7 @@ async def test_breezer_seen_on_while_pid_is_held(
     ("steps", "calls"),
     [
         pytest.param(["none"], [], id="none"),
-        pytest.param(["sleep", "none"], [ON_AT_1, ON_AT_3], id="sleep_none"),
+        pytest.param(["sleep", "none"], [AT_1, AT_3], id="sleep_none"),
     ],
 )
 @pytest.mark.parametrize("options", [pytest.param(PID_PRESETS, id="presets")])
@@ -859,7 +862,7 @@ async def test_presets_over_a_breezer_seen_on(
     steps: list[str],
     calls: list[tuple[str, Any]],
 ) -> None:
-    """A preset returns to the regime the breezer ran in, not the held one; a guard."""
+    """A preset returns to the regime the breezer ran in, not the held one; none is a guard."""
     hass.states.async_set(PID_SENSOR, "1200")
     await _take(hass, "pid", "eco", "off")
     cloud.push(
@@ -1120,7 +1123,7 @@ async def test_room_auto_from_the_app_takes_the_breezer_from_held_pid(
     assert _pid_state(hass) == ("auto", False, "inactive")
 
     _room_auto(cloud, enabled=False)
-    assert _pid_state(hass) == STOPPED
+    assert _pid_state(hass) == THREE
 
 
 @pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])
@@ -1178,20 +1181,20 @@ async def _preset(hass: HomeAssistant, preset_mode: str) -> None:
     ("account", "preset", "enter_calls", "leave_calls"),
     [
         pytest.param(
-            default_account(), "sleep", [ON_AT_1], [ON_AT_3], id="manual_from_speed"
+            default_account(), "sleep", [AT_1], [AT_3], id="manual_from_speed"
         ),
         pytest.param(
             set_values(default_account(), BREEZER_4S, dps(PROFILE_4S, on_off=False)),
             "sleep",
-            [ON_AT_1],
-            [_command(BREEZER_4S, (70, DPKind.BOOL, False), (140, DPKind.INT, 3))],
+            [AT_1],
+            [AT_3],
             id="manual_from_off",
         ),
         pytest.param(
             AUTO_ON,
             "sleep",
             [LEAVE_ROOM_AUTO, ON_AT_1],
-            [ON_AT_3],
+            [AT_3],
             id="manual_from_room_auto",
         ),
         pytest.param(
@@ -1308,7 +1311,6 @@ async def _speed_in_the_app(hass: HomeAssistant, cloud: FakeTionCloud) -> None:
     ("preset", "bypass"),
     [
         pytest.param("sleep", _pick_speed, id="manual_fan_mode"),
-        pytest.param("sleep", _turn_off, id="manual_turn_off"),
         pytest.param("sleep", _room_auto_in_the_app, id="manual_room_auto"),
         pytest.param("sleep", _speed_in_the_app, id="manual_speed_in_the_app"),
         pytest.param("eco", _pick_speed, id="pid_fan_mode"),
@@ -1382,9 +1384,9 @@ async def test_leaving_a_pid_preset_sends_only_the_new_command(
 @pytest.mark.parametrize(
     ("steps", "calls", "state", "pid"),
     [
-        pytest.param(["eco", "off"], [OFF_AT_3], "off", STOPPED, id="speed_eco_off"),
+        pytest.param(["eco", "off"], [AT_3], "off", THREE, id="speed_eco_off"),
         pytest.param(["pid", "eco", "off"], [], "off", HELD, id="pid_eco_off"),
-        pytest.param(["pid", "off", "sleep"], [OFF], "off", HELD, id="held_sleep"),
+        pytest.param(["pid", "off", "sleep"], [], "off", HELD, id="held_sleep"),
         pytest.param(["pid", "off", "eco"], [], "off", HELD, id="held_eco"),
         pytest.param(
             ["pid", "off", "eco", "on"],
@@ -1408,11 +1410,11 @@ async def test_leaving_a_pid_preset_sends_only_the_new_command(
             id="speed_eco_off_on",
         ),
         pytest.param(
-            ["eco", "off", "eco"], [OFF_AT_3], "off", STOPPED, id="speed_eco_off_eco"
+            ["eco", "off", "eco"], [AT_3], "off", THREE, id="speed_eco_off_eco"
         ),
         pytest.param(
             ["pid", "eco", "off", "sleep"],
-            [OFF],
+            [],
             "off",
             HELD,
             id="pid_eco_off_sleep",
@@ -1429,7 +1431,7 @@ async def test_leaving_a_preset_keeps_a_breezer_turned_off_off(
     state: str,
     pid: tuple[str | None, bool, str],
 ) -> None:
-    """While PID is held, the regime a preset returns to counts as off."""
+    """Leaving a preset returns to the regime before it, not to its power."""
     hass.states.async_set(PID_SENSOR, "1200")
     await _take(hass, *steps)
     cloud.calls.clear()
@@ -1490,60 +1492,6 @@ async def test_picking_pid_for_a_breezer_that_is_off(
     assert (_pid_state(hass), _preset_mode(hass)) == (RUNNING, PRESET_OF[step])
 
 
-@pytest.mark.parametrize("pick", ["pid", "eco"])
-@pytest.mark.parametrize("options", [pytest.param(PID_PRESETS, id="presets")])
-@pytest.mark.usefixtures("init_integration")
-async def test_scene_of_a_breezer_turned_off_under_pid(
-    hass: HomeAssistant, pick: str
-) -> None:
-    """The scene picks PID again, but the breezer stays off."""
-    assert await async_setup_component(hass, "scene", {})
-    hass.states.async_set(PID_SENSOR, "1200")
-    await _take(hass, pick, "off")
-    await hass.services.async_call(
-        "scene",
-        "create",
-        {"scene_id": "night", "snapshot_entities": [CLIMATE_4S]},
-        blocking=True,
-    )
-    await _take(hass, "on", "4")
-
-    await hass.services.async_call(
-        "scene", "turn_on", {ATTR_ENTITY_ID: "scene.night"}, blocking=True
-    )
-    await hass.async_block_till_done()
-
-    assert hass.states.get(CLIMATE_4S).state == "off"
-    assert (_pid_state(hass), _preset_mode(hass)) == (HELD, "none")
-
-
-@pytest.mark.parametrize(("retry", "pid"), [("none", HELD), ("off", STOPPED)])
-@pytest.mark.parametrize("options", [pytest.param(PID_PRESETS, id="presets")])
-@pytest.mark.usefixtures("init_integration")
-async def test_preset_stays_when_the_breezer_cannot_be_turned_off(
-    hass: HomeAssistant,
-    cloud: FakeTionCloud,
-    retry: str,
-    pid: tuple[str | None, bool, str],
-) -> None:
-    """Without the off command the breezer is still in the preset; off is a guard."""
-    await _take(hass, "pid", "off", "sleep")
-    cloud.command_error = TionConnectionError("down")
-
-    with pytest.raises(HomeAssistantError):
-        await _take(hass, "none")
-
-    assert (_pid_state(hass), _preset_mode(hass)) == (
-        ("1", False, "inactive"),
-        "sleep",
-    )
-
-    cloud.command_error = None
-    await _take(hass, retry)
-    assert (_pid_state(hass), _preset_mode(hass)) == (pid, "none")
-    assert cloud.calls[-1] == OFF
-
-
 @pytest.mark.parametrize(
     ("steps", "change", "pid", "preset_mode"),
     [
@@ -1555,7 +1503,6 @@ async def test_preset_stays_when_the_breezer_cannot_be_turned_off(
         pytest.param(["eco"], "none", RUNNING, "eco", id="eco_none"),
         pytest.param(["pid", "off"], "sleep", HELD, "none", id="held_sleep"),
         pytest.param(["pid", "off"], "4", HELD, "none", id="held_speed"),
-        pytest.param(["pid", "off"], "auto", HELD, "none", id="held_auto"),
         pytest.param(["eco", "off"], "4", HELD, "eco", id="held_eco_speed"),
         pytest.param(["eco", "off"], "none", HELD, "eco", id="held_eco_none"),
     ],
@@ -1913,7 +1860,7 @@ def _power_unknown(account: TionAccount) -> TionAccount:
 
 HELD_PID = {
     "pid_active": False,
-    "pid_held": True,
+    "held": "local_pid",
     "preset_mode": None,
     "preset_baseline": None,
 }
@@ -1937,10 +1884,14 @@ HELD_ECO = {**HELD_PID, "preset_mode": "eco", "preset_baseline": AT_SPEED_3_ON}
         ),
         pytest.param(
             _off(default_account()),
-            {"pid_active": True, "preset_mode": None, "preset_baseline": None},
+            {
+                "pid_active": True,
+                "preset_mode": "eco",
+                "preset_baseline": AT_SPEED_3_ON,
+            },
             RUNNING,
-            "none",
-            [_command(BREEZER_4S, (70, DPKind.BOOL, True), (140, DPKind.INT, 6))],
+            "eco",
+            [_command(BREEZER_4S, (70, DPKind.BOOL, True), (140, DPKind.INT, 2))],
             id="stored_by_2026_11_0",
         ),
     ],
@@ -1971,7 +1922,7 @@ async def test_restore_held_pid(
     "extra",
     [
         pytest.param(HELD_PID, id="held"),
-        pytest.param({**HELD_PID, "pid_held": False}, id="not_held"),
+        pytest.param({**HELD_PID, "held": None}, id="not_held"),
     ],
 )
 @pytest.mark.parametrize("pick", ["pid", "eco"])
@@ -2114,7 +2065,7 @@ async def test_room_auto_turned_on_during_the_restart(
     auth: FakeAuth,
     extra: dict[str, Any],
 ) -> None:
-    """The room's auto mode wins over PID, running or held; a guard."""
+    """The room's auto mode wins over PID, running or held."""
     hass.states.async_set(PID_SENSOR, "1200")
     mock_restore_cache_with_extra_data(hass, [(State(CLIMATE_4S, "off"), extra)])
     with patch("custom_components.tion.PLATFORMS", [Platform.CLIMATE]):
@@ -2123,7 +2074,7 @@ async def test_room_auto_turned_on_during_the_restart(
 
     _room_auto(cloud, enabled=False)
 
-    assert _pid_state(hass) == STOPPED
+    assert _pid_state(hass) == THREE
 
 
 @pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])
@@ -2158,14 +2109,14 @@ async def test_restore_held_pid_once_pid_is_gone(
     cloud: FakeTionCloud,
     auth: FakeAuth,
 ) -> None:
-    """Removing local PID while it is held leaves the breezer off; a guard."""
+    """Removing local PID while it is held leaves the breezer off."""
     mock_restore_cache_with_extra_data(hass, [(State(CLIMATE_4S, "off"), HELD_PID)])
 
     with patch("custom_components.tion.PLATFORMS", [Platform.CLIMATE]):
         await setup_entry(hass, config_entry, cloud, auth)
 
     attributes = _attributes(hass, BREEZER_4S)
-    assert attributes[ClimateEntityStateAttribute.FAN_MODE] is None
+    assert attributes[ClimateEntityStateAttribute.FAN_MODE] == "3"
     assert cloud.calls == []
 
 
@@ -2208,10 +2159,12 @@ async def test_restored_local_pid_waits_for_its_sensor(
 
 
 @pytest.mark.parametrize(
-    ("steps", "pid"),
+    ("steps", "pid", "preset_mode"),
     [
-        pytest.param(["eco"], RUNNING, id="running"),
-        pytest.param(["eco", "off"], HELD, id="held"),
+        pytest.param(["eco"], RUNNING, "eco", id="running"),
+        pytest.param(["eco", "off"], HELD, "eco", id="held"),
+        pytest.param(["auto", "off"], ("auto", False, "inactive"), "none", id="auto"),
+        pytest.param(["sleep", "off"], ("1", False, "inactive"), "sleep", id="sleep"),
     ],
 )
 @pytest.mark.parametrize("options", [pytest.param(PID_PRESETS, id="presets")])
@@ -2222,8 +2175,9 @@ async def test_regime_survives_a_reload(
     auth: FakeAuth,
     steps: list[str],
     pid: tuple[str, bool, str],
+    preset_mode: str,
 ) -> None:
-    """Saving options reloads the entry; PID and the preset carry over.
+    """Saving options reloads the entry; the regime and the preset carry over.
 
     The running case is a guard.
     """
@@ -2241,10 +2195,7 @@ async def test_regime_survives_a_reload(
             assert await hass.config_entries.async_reload(config_entry.entry_id)
             await hass.async_block_till_done()
 
-    assert _pid_state(hass) == pid
-    assert (
-        _attributes(hass, BREEZER_4S)[ClimateEntityStateAttribute.PRESET_MODE] == "eco"
-    )
+    assert (_pid_state(hass), _preset_mode(hass)) == (pid, preset_mode)
 
 
 @pytest.mark.parametrize(
@@ -2285,7 +2236,6 @@ async def test_manual_preset_outlives_the_temperature_set_in_the_app(
 @pytest.mark.parametrize(
     "steps",
     [
-        pytest.param(["sleep", "off", "on"], id="off"),
         pytest.param(["sleep", "4", "1"], id="speed"),
         pytest.param(["sleep", "auto", "1"], id="auto"),
     ],
@@ -2423,7 +2373,13 @@ async def test_cancelled_change_keeps_pid(
     ("steps", "power", "pid", "preset_mode"),
     [
         pytest.param(["eco", "4", "eco"], "heat", RUNNING, "eco", id="preset_again"),
-        pytest.param(["pid", "sleep", "off"], "off", STOPPED, "none", id="sleep_off"),
+        pytest.param(
+            ["pid", "sleep", "off"],
+            "off",
+            ("1", False, "inactive"),
+            "sleep",
+            id="sleep_off",
+        ),
         pytest.param(
             ["pid", "4", "off", "on"], "heat", FOUR, "none", id="speed_off_on"
         ),
@@ -2443,7 +2399,7 @@ async def test_changes_pressed_at_once(
     pid: tuple[str | None, bool, str],
     preset_mode: str,
 ) -> None:
-    """Each waits for the one before it; all but twice_none are a guard."""
+    """Each waits for the one before it; all but twice_none and sleep_off are a guard."""
     hass.states.async_set(PID_SENSOR, "1200")
     await _take(hass, steps[0])
     send = cloud.async_command
@@ -2617,6 +2573,207 @@ async def test_turning_on_lets_pid_step_at_once(
     ]
 
 
+ROOM_AUTO_WAITS = ("auto", False, "inactive")
+
+
+def _room_auto_on(cloud: FakeTionCloud) -> bool:
+    room = cloud.account.room(BEDROOM_ID)
+    assert room is not None and room.auto is not None
+    return room.auto.enabled
+
+
+@pytest.mark.parametrize(
+    ("steps", "fan_mode", "preset_mode", "speed"),
+    [
+        pytest.param(["off"], "3", "none", 3, id="speed"),
+        pytest.param(["auto", "off"], "auto", "none", 3, id="auto"),
+        pytest.param(["pid", "off"], "local_pid", "none", 6, id="pid"),
+        pytest.param(["eco", "off"], "local_pid", "eco", 2, id="eco"),
+        pytest.param(["sleep", "off"], "1", "sleep", 1, id="sleep"),
+        pytest.param(["off", "4"], "4", "none", 4, id="off_speed"),
+        pytest.param(["off", "auto"], "auto", "none", 3, id="off_auto"),
+        pytest.param(["off", "sleep"], "1", "sleep", 1, id="off_sleep"),
+        pytest.param(["off", "sleep", "none"], "3", "none", 3, id="off_sleep_none"),
+        pytest.param(
+            ["off", "4", "sleep", "none"], "4", "none", 4, id="off_speed_sleep_none"
+        ),
+        pytest.param(
+            ["pid", "off", "sleep", "none"],
+            "local_pid",
+            "none",
+            6,
+            id="held_sleep_none",
+        ),
+        pytest.param(
+            ["pid", "sleep", "off", "none"], "local_pid", "none", 6, id="pid_sleep_none"
+        ),
+        pytest.param(["sleep", "off", "none"], "3", "none", 3, id="sleep_none"),
+        pytest.param(["auto", "off", "4"], "4", "none", 4, id="auto_off_speed"),
+        pytest.param(["pid", "off", "auto"], "auto", "none", 6, id="held_auto"),
+        pytest.param(["auto", "off", "pid"], "local_pid", "none", 6, id="auto_off_pid"),
+        pytest.param(
+            ["auto", "off", "eco", "none"], "3", "none", 3, id="auto_eco_none"
+        ),
+    ],
+)
+@pytest.mark.parametrize("options", [pytest.param(PID_PRESETS, id="presets")])
+@pytest.mark.usefixtures("init_integration")
+async def test_regime_is_kept_while_the_breezer_is_off(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    cloud: FakeTionCloud,
+    steps: list[str],
+    fan_mode: str,
+    preset_mode: str,
+    speed: int,
+) -> None:
+    """The regime shows while the breezer is off and runs once it is on.
+
+    pid, eco, held_sleep_none and auto_off_pid are a guard.
+    """
+    hass.states.async_set(PID_SENSOR, "1200")
+    await _take(hass, *steps)
+    await _pid_interval_passes(hass, freezer)
+
+    assert _shown(hass) == ("off", "off", fan_mode, 0)
+    assert _preset_mode(hass) == preset_mode
+    assert not _room_auto_on(cloud)
+
+    await _take(hass, "on")
+
+    assert hass.states.get(CLIMATE_4S).state == "heat"
+    assert _shown(hass)[2:] == (fan_mode, speed)
+    assert _preset_mode(hass) == preset_mode
+
+
+@pytest.mark.parametrize("options", [pytest.param(PID_PRESETS, id="presets")])
+@pytest.mark.usefixtures("init_integration")
+async def test_auto_waits_while_the_breezer_is_off(
+    hass: HomeAssistant, cloud: FakeTionCloud
+) -> None:
+    """Turning on here brings the room's auto mode back; turning on in the app does not."""
+    await _take(hass, "auto")
+    cloud.calls.clear()
+
+    await _take(hass, "off")
+    assert cloud.calls == [LEAVE_ROOM_AUTO, OFF]
+    cloud.calls.clear()
+
+    await _take(hass, "on")
+    assert cloud.calls == [
+        _command(BREEZER_4S, (70, DPKind.BOOL, True)),
+        ENTER_ROOM_AUTO,
+    ]
+
+    await _take(hass, "off")
+    cloud.app_command(BREEZER_4S, dps(PROFILE_4S, on_off=True))
+    assert _pid_state(hass) == THREE
+
+    await _take(hass, "off", "on")
+    assert _pid_state(hass) == THREE
+
+
+@pytest.mark.parametrize("options", [pytest.param(PID_PRESETS, id="presets")])
+@pytest.mark.usefixtures("init_integration")
+async def test_waiting_auto_of_a_room_without_auto(
+    hass: HomeAssistant, cloud: FakeTionCloud
+) -> None:
+    """The auto mode removed in the app has nothing to come back to."""
+    await _take(hass, "auto", "off")
+    assert _pid_state(hass) == ROOM_AUTO_WAITS
+    cloud.push(set_room_auto(cloud.account, BEDROOM_ID, None))
+    assert _pid_state(hass) == THREE
+    cloud.calls.clear()
+
+    await _take(hass, "on")
+
+    assert cloud.calls == [_command(BREEZER_4S, (70, DPKind.BOOL, True))]
+
+    _room_auto(cloud, enabled=False)
+    await _take(hass, "off")
+    assert _pid_state(hass) == THREE
+
+
+@pytest.mark.parametrize("options", [pytest.param(PID_PRESETS, id="presets")])
+@pytest.mark.usefixtures("init_integration")
+async def test_failed_off_under_the_room_auto(
+    hass: HomeAssistant, cloud: FakeTionCloud, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The auto mode is left, the breezer is not off: turning off again makes auto wait."""
+    await _take(hass, "auto")
+    send = cloud.async_command
+
+    async def fail(command: DeviceCommand) -> None:
+        raise TionConnectionError("down")
+
+    monkeypatch.setattr(cloud, "async_command", fail)
+    with pytest.raises(HomeAssistantError):
+        await _take(hass, "off")
+    assert hass.states.get(CLIMATE_4S).state == "heat"
+    assert _pid_state(hass) == THREE
+
+    monkeypatch.setattr(cloud, "async_command", send)
+    await _take(hass, "off")
+
+    assert hass.states.get(CLIMATE_4S).state == "off"
+    assert _pid_state(hass) == ROOM_AUTO_WAITS
+
+
+@pytest.mark.parametrize("change", ["4", "sleep", "on"])
+@pytest.mark.parametrize("options", [pytest.param(PID_PRESETS, id="presets")])
+@pytest.mark.usefixtures("init_integration")
+async def test_failed_change_keeps_waiting_auto(
+    hass: HomeAssistant, cloud: FakeTionCloud, change: str
+) -> None:
+    """The breezer did not take the new regime, so auto still waits."""
+    await _take(hass, "auto", "off")
+    cloud.command_error = TionConnectionError("down")
+
+    with pytest.raises(HomeAssistantError):
+        await _take(hass, change)
+
+    assert hass.states.get(CLIMATE_4S).state == "off"
+    assert (_pid_state(hass), _preset_mode(hass)) == (ROOM_AUTO_WAITS, "none")
+
+
+@pytest.mark.parametrize(
+    ("pick", "speed"),
+    [pytest.param("4", 4, id="speed"), pytest.param("sleep", 1, id="preset")],
+)
+@pytest.mark.parametrize("options", [pytest.param(PID_PRESETS, id="presets")])
+@pytest.mark.usefixtures("init_integration")
+async def test_speed_picked_while_the_breezer_is_off(
+    hass: HomeAssistant, cloud: FakeTionCloud, pick: str, speed: int
+) -> None:
+    """The breezer keeps the speed itself and stays off."""
+    await _take(hass, "off")
+    cloud.calls.clear()
+
+    await _take(hass, pick)
+    assert cloud.calls == [_command(BREEZER_4S, (140, DPKind.INT, speed))]
+    assert _shown(hass) == ("off", "off", str(speed), 0)
+    cloud.calls.clear()
+
+    await _take(hass, "on")
+    assert cloud.calls == [_command(BREEZER_4S, (70, DPKind.BOOL, True))]
+    assert _attributes(hass, BREEZER_4S)["speed"] == speed
+
+
+@pytest.mark.parametrize("options", [pytest.param(PID_PRESETS, id="presets")])
+@pytest.mark.usefixtures("init_integration")
+async def test_failed_leaving_of_a_manual_preset(
+    hass: HomeAssistant, cloud: FakeTionCloud
+) -> None:
+    """The breezer still runs as the preset says; a guard."""
+    await _take(hass, "sleep")
+    cloud.command_error = TionConnectionError("down")
+
+    with pytest.raises(HomeAssistantError):
+        await _take(hass, "none")
+
+    assert (_pid_state(hass)[0], _preset_mode(hass)) == ("1", "sleep")
+
+
 @PID_MAY_TURN_OFF
 @pytest.mark.usefixtures("init_integration")
 async def test_turning_on_while_pid_has_no_co2(
@@ -2668,3 +2825,82 @@ async def test_preset_over_a_fan_stopped_by_the_room_auto(hass: HomeAssistant) -
     await _take(hass, "sleep", "none")
 
     assert _shown(hass) == ("heat", "heating", "3", 3)
+
+
+TWO_IN_A_ROOM = replace_device(AUTO_ON, BREEZER_3S, room_id=BEDROOM_ID)
+
+
+@pytest.mark.parametrize("account", [pytest.param(TWO_IN_A_ROOM, id="two")])
+@pytest.mark.usefixtures("init_integration")
+async def test_waiting_auto_is_the_auto_of_the_whole_room(
+    hass: HomeAssistant, cloud: FakeTionCloud
+) -> None:
+    """Turned on again, a breezer brings the auto mode back to every breezer."""
+
+    def fan_modes() -> list[str]:
+        return [
+            _attributes(hass, breezer)[ClimateEntityStateAttribute.FAN_MODE]
+            for breezer in (BREEZER_4S, BREEZER_3S)
+        ]
+
+    assert fan_modes() == ["auto", "auto"]
+
+    await _take(hass, "off")
+    assert fan_modes() == ["auto", "2"]
+
+    await _take(hass, "on")
+    assert fan_modes() == ["auto", "auto"]
+
+
+@pytest.mark.parametrize("options", [pytest.param(PID_PRESETS, id="presets")])
+@pytest.mark.usefixtures("init_integration")
+async def test_manual_preset_outlives_turning_off_in_the_app(
+    hass: HomeAssistant, cloud: FakeTionCloud
+) -> None:
+    """Off is not a regime; turning on in the app is, as before."""
+    await _take(hass, "sleep")
+
+    cloud.app_command(BREEZER_4S, dps(PROFILE_4S, on_off=False))
+    assert _shown(hass)[0] == "off"
+    assert (_pid_state(hass)[0], _preset_mode(hass)) == ("1", "sleep")
+
+    cloud.app_command(BREEZER_4S, dps(PROFILE_4S, on_off=True))
+    assert (_pid_state(hass)[0], _preset_mode(hass)) == ("1", "none")
+
+
+@pytest.mark.parametrize(
+    ("steps", "fan_mode"),
+    [
+        pytest.param(["pid", "off"], "local_pid", id="pid"),
+        pytest.param(["eco", "off"], "local_pid", id="eco"),
+        pytest.param(["auto", "off"], "auto", id="auto"),
+        pytest.param(["sleep", "off"], "1", id="sleep"),
+    ],
+)
+@pytest.mark.parametrize("options", [pytest.param(PID_PRESETS, id="presets")])
+@pytest.mark.usefixtures("init_integration")
+async def test_scene_of_a_breezer_turned_off(
+    hass: HomeAssistant, steps: list[str], fan_mode: str
+) -> None:
+    """The scene picks the regime again, but the breezer stays off.
+
+    pid and eco are a guard.
+    """
+    assert await async_setup_component(hass, "scene", {})
+    hass.states.async_set(PID_SENSOR, "1200")
+    await _take(hass, *steps)
+    await hass.services.async_call(
+        "scene",
+        "create",
+        {"scene_id": "night", "snapshot_entities": [CLIMATE_4S]},
+        blocking=True,
+    )
+    await _take(hass, "on", "4")
+
+    await hass.services.async_call(
+        "scene", "turn_on", {ATTR_ENTITY_ID: "scene.night"}, blocking=True
+    )
+    await hass.async_block_till_done()
+
+    assert _shown(hass) == ("off", "off", fan_mode, 0)
+    assert _preset_mode(hass) == "none"
