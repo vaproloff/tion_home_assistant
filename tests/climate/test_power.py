@@ -14,8 +14,17 @@ from pytest_homeassistant.common import (
     async_fire_time_changed,
 )
 
-from custom_components.tion.api import TionConnectionError
+from custom_components.tion.api import (
+    TionAccount,
+    TionCommandError,
+    TionConnectionError,
+)
 from custom_components.tion.api.datapoints import DPKind
+from custom_components.tion.const import (
+    CONF_CO2_SENSOR_ENTITY_ID,
+    CONF_PID_ENABLED,
+    CONF_PID_KI,
+)
 from homeassistant.components.climate import (
     ClimateEntityCapabilityAttribute,
     ClimateEntityStateAttribute,
@@ -23,19 +32,25 @@ from homeassistant.components.climate import (
     ClimateServiceArgument,
     HVACMode,
 )
+from homeassistant.components.number import (
+    DOMAIN as NUMBER_DOMAIN,
+    NumberService,
+    NumberServiceArgument,
+)
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     ATTR_TEMPERATURE,
     EVENT_STATE_CHANGED,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    Platform,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.setup import async_setup_component
 
 from ..api.payloads import PROFILE_3S, PROFILE_4S  # noqa: TID251, TID252
-from ..common import PID_SENSOR, pid_options  # noqa: TID251, TID252
+from ..common import PID_SENSOR, entity_id, pid_options  # noqa: TID251, TID252
 from ..fake_cloud import (  # noqa: TID251, TID252
     BEDROOM_ID,
     BREEZER_3S,
@@ -135,6 +150,39 @@ async def _pid_interval_passes(
     await hass.async_block_till_done()
 
 
+async def _new_pid_target(hass: HomeAssistant) -> None:
+    await hass.services.async_call(
+        NUMBER_DOMAIN,
+        NumberService.SET_VALUE,
+        {
+            ATTR_ENTITY_ID: entity_id(
+                hass, Platform.NUMBER, f"{BREEZER_4S}_external_target_co2"
+            ),
+            NumberServiceArgument.VALUE: 820,
+        },
+        blocking=True,
+    )
+
+
+async def _restart_pid(hass: HomeAssistant) -> None:
+    await take_steps(hass, "off", "on")
+
+
+async def _pick_pid_again(hass: HomeAssistant) -> None:
+    await take_steps(hass, "pid")
+
+
+def _without_speed(account: TionAccount) -> TionAccount:
+    device = account.device(BREEZER_4S)
+    assert device is not None
+    (speed,) = dps(PROFILE_4S, fan_speed_level=1)
+    return replace_device(
+        account,
+        BREEZER_4S,
+        dps={code: value for code, value in device.dps.items() if code != speed},
+    )
+
+
 @pytest.mark.parametrize("account", [pytest.param(AUTO_ON, id="room_auto_on")])
 @pytest.mark.usefixtures("init_integration")
 async def test_turn_off_stops_when_leaving_auto_fails(
@@ -178,13 +226,26 @@ async def test_room_auto_removed_in_the_app(
             ["auto", "local_pid", "1", "2", "3", "4", "5", "6"],
             id="with_pid",
         ),
+        pytest.param(
+            pid_options(**{CONF_PID_ENABLED: False}),
+            ["auto", "1", "2", "3", "4", "5", "6"],
+            id="disabled",
+        ),
+        pytest.param(
+            pid_options(**{CONF_CO2_SENSOR_ENTITY_ID: None}),
+            ["auto", "1", "2", "3", "4", "5", "6"],
+            id="no_sensor",
+        ),
     ],
 )
 @pytest.mark.usefixtures("init_integration")
 async def test_local_pid_fan_mode_offered(
     hass: HomeAssistant, fan_modes: list[str]
 ) -> None:
-    """Local PID is a fan mode of breezers that have it set up."""
+    """Local PID is a fan mode of breezers that have it set up.
+
+    disabled and no_sensor are a guard.
+    """
     assert (
         climate_attributes(hass, BREEZER_4S)[ClimateEntityCapabilityAttribute.FAN_MODES]
         == fan_modes
@@ -250,6 +311,165 @@ async def test_leaving_local_pid_stops_it(
         attributes[ClimateEntityStateAttribute.FAN_MODE],
         attributes["pid_active"],
     ) == (fan_mode, False)
+
+
+@pytest.mark.parametrize(
+    ("account", "co2", "command_error", "status"),
+    [
+        pytest.param(
+            default_account(),
+            "abc",
+            None,
+            "paused_sensor_unavailable",
+            id="sensor_not_a_number",
+        ),
+        pytest.param(
+            default_account(),
+            "inf",
+            None,
+            "paused_sensor_unavailable",
+            id="sensor_infinite",
+        ),
+        pytest.param(
+            _without_speed(default_account()),
+            "1200",
+            None,
+            "paused_invalid_device_data",
+            id="no_speed",
+        ),
+        pytest.param(
+            default_account(),
+            "1200",
+            TionCommandError(1, "refused"),
+            "send_failed",
+            id="command_refused",
+        ),
+    ],
+)
+@pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])
+@pytest.mark.usefixtures("init_integration")
+async def test_pid_status(
+    hass: HomeAssistant,
+    cloud: FakeTionCloud,
+    command_error: TionCommandError | None,
+    status: str,
+) -> None:
+    """PID runs on and tells why its step changed nothing; a guard."""
+    cloud.command_error = command_error
+
+    await set_fan_mode(hass, "local_pid")
+
+    assert pid_state(hass) == ("local_pid", True, status)
+
+
+@pytest.mark.parametrize(
+    "offline",
+    [
+        pytest.param(BREEZER_4S, id="breezer_offline"),
+        pytest.param(MAGICAIR, id="gateway_offline"),
+    ],
+)
+@pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])
+@pytest.mark.usefixtures("init_integration")
+async def test_pid_pauses_while_the_breezer_is_offline(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    cloud: FakeTionCloud,
+    offline: str,
+) -> None:
+    """PID sends nothing while the breezer or its gateway is offline; a guard."""
+    hass.states.async_set(PID_SENSOR, "860")
+    await set_fan_mode(hass, "local_pid")
+    cloud.push(replace_device(cloud.account, offline, is_online=False))
+    hass.states.async_set(PID_SENSOR, "1200")
+
+    await _pid_interval_passes(hass, freezer)
+    assert cloud.calls == []
+
+    cloud.push(replace_device(cloud.account, offline, is_online=True))
+    await _pid_interval_passes(hass, freezer)
+    assert cloud.calls == [command_call(BREEZER_4S, (140, DPKind.INT, 6))]
+
+
+@pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])
+@pytest.mark.usefixtures("init_integration")
+async def test_pid_skips_a_step_while_the_previous_waits(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, cloud: FakeTionCloud
+) -> None:
+    """A step that comes while a command of PID waits is skipped, not queued.
+
+    A guard. The step after it sends again.
+    """
+    hass.states.async_set(PID_SENSOR, "1200")
+    cloud.hold = asyncio.Event()
+    await set_fan_mode(hass, "local_pid")
+
+    await _pid_interval_passes(hass, freezer)
+    cloud.hold.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert cloud.calls == [command_call(BREEZER_4S, (140, DPKind.INT, 6))]
+
+    hass.states.async_set(PID_SENSOR, "860")
+    await _pid_interval_passes(hass, freezer)
+    assert cloud.calls == [
+        command_call(BREEZER_4S, (140, DPKind.INT, 6)),
+        command_call(BREEZER_4S, (140, DPKind.INT, 3)),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("change", "speed"),
+    [
+        pytest.param(_new_pid_target, 2, id="new_target"),
+        pytest.param(_restart_pid, 3, id="restart"),
+        pytest.param(_pick_pid_again, 5, id="start_while_running"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("platforms", "options", "co2"),
+    [
+        pytest.param(
+            [Platform.CLIMATE, Platform.NUMBER],
+            pid_options(**{CONF_PID_KI: 0.02}),
+            "860",
+            id="integral",
+        )
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_pid_integral_restarts_with_a_new_target_or_start(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    change: Callable[[HomeAssistant], Awaitable[None]],
+    speed: int,
+) -> None:
+    """A new target or a new start clears the integral, picking PID again keeps it.
+
+    A guard. A step runs the 4S, top speed 6, at 20 + 0.5 · (860 - target) + I
+    percent, rounded to a speed of 1-6; I grows by 0.02 · (860 - target) · seconds
+    since the last step. Target 800:
+    - the first step, I = 0: 50 % · 6 = 3.0 → 3, the 4S's speed, so nothing is sent;
+    - 29 s later no step; at 30 s I = 0.02 · 60 · 30 = 36: 86 % · 6 = 5.16 → 5.
+    The change comes at the same instant, so a kept I stays 36:
+    - new_target 820, I cleared: 20 + 0.5 · 40 = 40 % · 6 = 2.4 → 2 (kept: 4.56 → 5);
+    - restart, I cleared: 50 % → 3 (kept: 5);
+    - start_while_running, I kept: 86 % → 5 (cleared: 3).
+    """
+    await take_steps(hass, "pid")
+    freezer.tick(timedelta(seconds=29))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert climate_attributes(hass, BREEZER_4S)["speed"] == 3
+
+    freezer.tick(timedelta(seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert climate_attributes(hass, BREEZER_4S)["speed"] == 5
+
+    await change(hass)
+    await hass.async_block_till_done()
+
+    assert climate_attributes(hass, BREEZER_4S)["speed"] == speed
 
 
 @pytest.mark.parametrize(
