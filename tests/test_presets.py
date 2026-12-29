@@ -64,8 +64,8 @@ def test_visible_presets(pid_configured: bool, expected: dict[str, object]) -> N
 @pytest.mark.parametrize(
     "baseline",
     [
-        pytest.param(SpeedBaseline(3, True), id="speed_on"),
-        pytest.param(SpeedBaseline(None, False), id="unknown_speed_off"),
+        pytest.param(SpeedBaseline(3), id="speed"),
+        pytest.param(SpeedBaseline(None), id="unknown_speed"),
         pytest.param(PidBaseline(), id="pid"),
     ],
 )
@@ -81,12 +81,18 @@ def test_baseline_storage_roundtrip(baseline: Baseline) -> None:
         pytest.param({}, id="empty"),
         pytest.param({"type": "auto", "min_speed": 1, "max_speed": 3}, id="old_auto"),
         pytest.param({"type": "manual", "speed": "3", "is_on": True}, id="bad_speed"),
-        pytest.param({"type": "manual", "speed": 3}, id="no_power"),
     ],
 )
 def test_baseline_from_storage_drops_unknown(data: dict[str, Any] | None) -> None:
     """Restore data of another shape is dropped instead of failing."""
     assert baseline_from_storage(data) is None
+
+
+def test_baseline_with_power_of_an_older_version() -> None:
+    """Versions up to 2026.11.0 store the power too; it is ignored."""
+    stored = {"type": "manual", "speed": 3, "is_on": False}
+
+    assert baseline_from_storage(stored) == SpeedBaseline(3)
 
 
 def _controller() -> TionPresetController:
@@ -113,16 +119,16 @@ def test_controller_lists_presets() -> None:
     assert controller.preset(PRESET_NONE) is None
 
 
-def test_activate_keeps_first_baseline() -> None:
-    """Switching between presets keeps the baseline from before the first one."""
+def test_activate_takes_the_given_baseline() -> None:
+    """Which regime to return to is the climate entity's choice."""
     controller = _controller()
 
-    controller.activate("eco", SpeedBaseline(2, True))
+    controller.activate("eco", SpeedBaseline(2))
     controller.activate("boost", PidBaseline())
 
     assert controller.preset_mode == "boost"
     assert controller.active_preset() == ManualPreset(5)
-    assert controller.saved == SpeedBaseline(2, True)
+    assert controller.saved == PidBaseline()
 
 
 def test_deactivate_forgets_baseline() -> None:
@@ -139,7 +145,7 @@ def test_deactivate_forgets_baseline() -> None:
 @pytest.mark.parametrize(
     ("active", "expected_mode", "expected_saved"),
     [
-        pytest.param("eco", "eco", SpeedBaseline(1, False), id="known"),
+        pytest.param("eco", "eco", SpeedBaseline(1), id="known"),
         pytest.param("sleep", PRESET_NONE, None, id="unknown"),
     ],
 )
@@ -149,7 +155,7 @@ def test_restore(
     """Restore rehydrates a known preset and ignores an unknown one."""
     controller = _controller()
 
-    controller.restore(active, SpeedBaseline(1, False))
+    controller.restore(active, SpeedBaseline(1))
 
     assert controller.preset_mode == expected_mode
     assert controller.saved == expected_saved

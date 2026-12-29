@@ -7,8 +7,8 @@ from typing import Any
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
-from ha_tests.common import MockConfigEntry, async_fire_time_changed
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.tion.api import (
     Breezer,
@@ -545,3 +545,36 @@ async def test_unload_stops_pid(
 
     assert not manager.is_active(BREEZER_4S)
     assert len(_commands(cloud)) == sent
+
+
+async def test_start_after_the_manager_stopped(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    manager: TionPidManager,
+    cloud: FakeTionCloud,
+) -> None:
+    """A change that fails once the entry is unloaded does not bring PID back."""
+    hass.states.async_set(SENSOR, "1200")
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+
+    manager.start(BREEZER_4S)
+    await hass.async_block_till_done()
+
+    assert not manager.is_active(BREEZER_4S)
+    assert cloud.calls == []
+
+
+async def test_start_under_the_room_auto(
+    hass: HomeAssistant, manager: TionPidManager, cloud: FakeTionCloud
+) -> None:
+    """A change that ends under the room's auto mode does not start PID."""
+    hass.states.async_set(SENSOR, "1200")
+    cloud.push(
+        set_room_auto(cloud.account, BEDROOM_ID, replace(BEDROOM_AUTO, enabled=True))
+    )
+
+    manager.start(BREEZER_4S)
+    await hass.async_block_till_done()
+
+    assert not manager.is_active(BREEZER_4S)
+    assert cloud.calls == []

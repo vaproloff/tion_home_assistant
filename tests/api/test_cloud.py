@@ -23,7 +23,7 @@ from custom_components.tion.api.exceptions import (
     TionConnectionError,
     TionDeviceTimeoutError,
 )
-from custom_components.tion.api.model import AutoControl
+from custom_components.tion.api.model import AutoControl, Device
 from custom_components.tion.api.nats import NatsConnection, TaskFactory
 from custom_components.tion.api.protobuf import ProtoMessage, encode_varint
 from custom_components.tion.api.structure import encode_set_auto_control
@@ -1296,6 +1296,121 @@ async def test_command_unanswered(harness: Harness) -> None:
 
     assert isinstance(exc_info.value, TionConnectionError)
     assert breezer.id not in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("short_replies")
+async def test_foreign_command_listener(harness: Harness) -> None:
+    """Only the answer to a command from elsewhere counts, and it comes first."""
+    await harness.cloud.async_start()
+    connection = harness.broker.last
+    heard: list[tuple[str, dict[int, Any], bool | None]] = []
+
+    def listener(confirmed: Device) -> None:
+        breezer = harness.cloud.account.device(BREEZER)
+        assert breezer is not None
+        heard.append(
+            (
+                confirmed.id,
+                {code: value.value for code, value in confirmed.dps.items()},
+                breezer.dps[70].value,
+            )
+        )
+
+    unsubscribe = harness.cloud.add_foreign_command_listener(listener)
+    breezer = harness.cloud.account.device(BREEZER)
+    assert breezer is not None
+    await harness.cloud.async_command(Breezer(breezer).command(is_on=True))
+    harness.broker.answer_commands = False
+    with pytest.raises(TionDeviceTimeoutError):
+        await harness.cloud.async_command(Breezer(breezer).command(is_on=False))
+    connection.answer(
+        connection.request_ids("dpu")[-1], DPValue(70, DPKind.BOOL, False)
+    )
+    connection.report(DPValue(70, DPKind.BOOL, True), command_id=777)
+    connection.report(DPValue(70, DPKind.BOOL, False))
+    connection.refuse(777)
+    assert heard == []
+
+    connection.answer(777, DPValue(70, DPKind.BOOL, True))
+    assert heard == [(BREEZER, {70: True}, False)]
+
+    unsubscribe()
+    connection.answer(778, DPValue(70, DPKind.BOOL, False))
+    assert len(heard) == 1
+
+
+def _speed(value: int) -> DPValue:
+    return DPValue(140, DPKind.INT, value)
+
+
+@pytest.mark.parametrize(
+    ("answered", "reported", "speed"),
+    [
+        pytest.param([777, 778], 777, 3, id="older_command"),
+        pytest.param([777, 778], 778, 5, id="last_command"),
+        pytest.param([777], 778, 5, id="command_without_an_answer"),
+        pytest.param([777], 0, 5, id="no_command"),
+        pytest.param([0, 778], 0, 5, id="no_command_after_an_answer_without_id"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_report_after_answers(
+    harness: Harness, answered: list[int], reported: int, speed: int
+) -> None:
+    """A later answer beats the report of an older command; the rest is a guard."""
+    await harness.cloud.async_start()
+    for command_id in answered:
+        harness.broker.last.answer(command_id, _speed(3))
+
+    harness.broker.last.report(_speed(5), command_id=reported)
+
+    assert harness.breezer().speed == speed
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("short_replies")
+async def test_report_of_a_command_that_timed_out(harness: Harness) -> None:
+    """It was sent before the command answered since, so it is older."""
+    await harness.cloud.async_start()
+    connection = harness.broker.last
+    harness.broker.answer_commands = False
+    with pytest.raises(TionDeviceTimeoutError):
+        await harness.cloud.async_command(harness.breezer().command(speed=5))
+    lost = connection.request_ids("dpu")[-1]
+    harness.broker.answer_commands = True
+    await harness.cloud.async_command(harness.breezer().command(speed=3))
+
+    connection.report(_speed(5), command_id=lost)
+
+    assert harness.breezer().speed == 3
+
+
+@pytest.mark.asyncio
+async def test_poll_answered_after_a_command(harness: Harness) -> None:
+    """A poll sent before the answer to a command does not undo the command."""
+    await harness.cloud.async_start()
+    connection = harness.broker.last
+    poll = connection.request_ids("dps")[-1]
+    await harness.cloud.async_command(harness.breezer().command(speed=3))
+
+    connection.report(_speed(5), DPValue(130, DPKind.INT, 200), command_id=poll)
+
+    assert harness.breezer().speed == 3
+    assert harness.breezer().target_temperature == 20
+
+
+@pytest.mark.asyncio
+async def test_poll_after_the_answer_of_another_device(harness: Harness) -> None:
+    """Answers count per device; a guard."""
+    await harness.cloud.async_start()
+    connection = harness.broker.last
+    poll = connection.request_ids("dps")[-1]
+    connection.deliver(f"hw.tx.{SID}.dpu.another", update_response(777, _speed(3)))
+
+    connection.report(_speed(5), command_id=poll)
+
+    assert harness.breezer().speed == 5
 
 
 @pytest.mark.asyncio

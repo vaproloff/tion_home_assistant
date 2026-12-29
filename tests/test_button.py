@@ -1,12 +1,12 @@
 """Tests for the Tion filter reset button."""
 
-from ha_tests.common import MockConfigEntry, snapshot_platform
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from custom_components.tion.api import DeviceCommand
 from custom_components.tion.api.datapoints import DPKind, DPValue
-from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, ButtonService
 from homeassistant.const import ATTR_ENTITY_ID, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -37,7 +37,7 @@ async def test_reset_filter(hass: HomeAssistant, cloud: FakeTionCloud) -> None:
     """Pressing the button writes a full filter life (180 days)."""
     await hass.services.async_call(
         BUTTON_DOMAIN,
-        SERVICE_PRESS,
+        ButtonService.PRESS,
         {
             ATTR_ENTITY_ID: entity_id(
                 hass, Platform.BUTTON, f"{BREEZER_O2}_reset_filters"

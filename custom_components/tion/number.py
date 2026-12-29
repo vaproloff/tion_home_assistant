@@ -9,12 +9,13 @@ from homeassistant.components.number import (
     NumberEntityDescription,
     NumberMode,
 )
+from homeassistant.const import UnitOfRatio
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .api import AutoControl, Breezer, Station
-from .const import DOMAIN, PID_NUMBER_KEYS, UNIT_PPM
+from .const import DOMAIN, PID_NUMBER_KEYS
 from .coordinator import TionConfigEntry, TionCoordinator
 from .entity import TionEntity, TionRoomAutoEntity, device_views
 from .pid_manager import FALLBACK_SPEED_MAX, TionPidManager
@@ -61,7 +62,7 @@ TARGET_CO2 = TionAutoNumberDescription(
     field="co2_target",
     value_fn=lambda auto: auto.co2_target,
     device_class=NumberDeviceClass.CO2,
-    native_unit_of_measurement=UNIT_PPM,
+    native_unit_of_measurement=UnitOfRatio.PARTS_PER_MILLION,
     native_min_value=550,
     native_max_value=1500,
     native_step=10,
@@ -122,7 +123,7 @@ PID_TARGET_CO2 = TionPidNumberDescription(
     value_fn=lambda pid, breezer_id: pid.target(breezer_id),
     set_fn=lambda pid, breezer_id, value: pid.set_target(breezer_id, value),
     device_class=NumberDeviceClass.CO2,
-    native_unit_of_measurement=UNIT_PPM,
+    native_unit_of_measurement=UnitOfRatio.PARTS_PER_MILLION,
     native_min_value=550,
     native_max_value=1500,
     native_step=10,

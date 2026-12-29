@@ -4,8 +4,12 @@ from dataclasses import replace
 from datetime import timedelta
 
 from freezegun.api import FrozenDateTimeFactory
-from ha_tests.common import MockConfigEntry, async_fire_time_changed, snapshot_platform
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    snapshot_platform,
+)
 from syrupy.assertion import SnapshotAssertion
 
 from custom_components.tion.api import TionConnectionError

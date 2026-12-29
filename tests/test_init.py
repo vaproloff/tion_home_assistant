@@ -8,8 +8,8 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
-from ha_tests.common import MockConfigEntry, async_fire_time_changed
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
 from custom_components.tion import async_remove_config_entry_device
@@ -61,6 +61,19 @@ def _device(
     return device_registry.async_get_device_by_identifier(
         (DOMAIN, device_id), entry.entry_id
     )
+
+
+def _reversed(account: TionAccount) -> TionAccount:
+    location = account.locations[0]
+    return replace(
+        account, locations=(replace(location, devices=location.devices[::-1]),)
+    )
+
+
+def _without(account: TionAccount, device_id: str) -> TionAccount:
+    location = account.locations[0]
+    devices = tuple(item for item in location.devices if item.id != device_id)
+    return replace(account, locations=(replace(location, devices=devices),))
 
 
 def _reauth_started(hass: HomeAssistant) -> bool:
@@ -335,6 +348,78 @@ async def test_device_registry(
     assert bedroom_breezer is not None and kitchen_breezer is not None
     assert bedroom_breezer.area_id == area_registry.async_get_area_by_name("Bedroom").id
     assert kitchen_breezer.area_id is None
+
+
+def _via(
+    device_registry: dr.DeviceRegistry, entry: MockConfigEntry, device_id: str
+) -> str | None:
+    device = _device(device_registry, entry, device_id)
+    assert device is not None
+    return device.via_device_id
+
+
+@pytest.mark.parametrize(
+    "account",
+    [
+        pytest.param(default_account(), id="station_first"),
+        pytest.param(_reversed(default_account()), id="breezer_first"),
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_breezer_is_linked_to_its_station(
+    device_registry: dr.DeviceRegistry, config_entry: MockConfigEntry
+) -> None:
+    """The breezer's page names the station it is connected through."""
+    station = _device(device_registry, config_entry, MAGICAIR)
+
+    assert station is not None
+    assert _via(device_registry, config_entry, BREEZER_4S) == station.id
+    assert _via(device_registry, config_entry, MAGICAIR) is None
+
+
+async def test_link_goes_when_the_station_leaves_the_account(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    config_entry: MockConfigEntry,
+    cloud: FakeTionCloud,
+    auth: FakeAuth,
+) -> None:
+    """The registry keeps the station's entry, but the breezer lets go of it."""
+    await setup_entry(hass, config_entry, cloud, auth)
+    assert _via(device_registry, config_entry, BREEZER_4S) is not None
+    await hass.config_entries.async_unload(config_entry.entry_id)
+
+    await setup_entry(
+        hass, config_entry, FakeTionCloud(_without(default_account(), MAGICAIR)), auth
+    )
+
+    assert _device(device_registry, config_entry, MAGICAIR) is not None
+    assert _via(device_registry, config_entry, BREEZER_4S) is None
+
+
+@pytest.mark.parametrize(
+    "account",
+    [
+        pytest.param(
+            replace_device(
+                default_account(),
+                BREEZER_4S,
+                macs=default_account().device(MAGICAIR).macs,
+            ),
+            id="shared_mac",
+        )
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_devices_merged_by_a_shared_mac_are_not_linked(
+    device_registry: dr.DeviceRegistry, config_entry: MockConfigEntry
+) -> None:
+    """A breezer and its station merged by one MAC still load; a guard."""
+    merged = _device(device_registry, config_entry, BREEZER_4S)
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert merged == _device(device_registry, config_entry, MAGICAIR)
+    assert merged is not None and merged.via_device_id is None
 
 
 async def test_remove_only_devices_gone_from_the_account(

@@ -240,6 +240,33 @@ class FakeNats:
         """Return the subscribed subjects."""
         return sorted(subject for subject, _ in self.subscriptions.values())
 
+    def request_ids(self, service: str, device_id: str = BREEZER) -> list[int]:
+        """Return the ids of the queries (dps) or commands (dpu) sent to a device."""
+        id_field = {"dps": 4, "dpu": 2}[service]
+        return [
+            ProtoMessage.parse(payload).get_int(id_field)
+            for subject, payload in self.published
+            if subject == f"hw.rx.{SID}.{service}.{device_id}"
+        ]
+
+    def report(self, *values: DPValue, command_id: int = 0) -> None:
+        """Deliver a state report of the breezer, about a request of ours or not."""
+        self.deliver(
+            f"hw.tx.{SID}.dps.{BREEZER}",
+            state_report(BREEZER, *values, command_id=command_id),
+        )
+
+    def answer(self, command_id: int, *values: DPValue) -> None:
+        """Deliver the breezer's answer to a command."""
+        self.deliver(f"hw.tx.{SID}.dpu.{BREEZER}", update_response(command_id, *values))
+
+    def refuse(self, command_id: int) -> None:
+        """Deliver the breezer's refusal of a command."""
+        self.deliver(
+            f"hw.tx.{SID}.dpu.{BREEZER}",
+            update_response(command_id, success=False, error_code=5),
+        )
+
     def deliver(self, subject: str, payload: bytes) -> None:
         """Deliver a message to matching subscriptions."""
         for pattern, callback in list(self.subscriptions.values()):

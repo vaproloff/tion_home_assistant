@@ -412,14 +412,16 @@ def _update_migration_issue(
 def _register_devices(
     hass: HomeAssistant, entry: TionConfigEntry, account: TionAccount
 ) -> None:
+    """Register the supported devices, each linked to the gateway it is behind."""
     registry = dr.async_get(hass)
+    registry_ids: dict[str | None, str] = {}
     for device in account.devices():
         if view(device) is None:
             _LOGGER.debug("Skipping unsupported Tion device model %s", device.model)
             continue
         room = account.room_of(device)
         try:
-            registry.async_get_or_create(
+            registry_ids[device.id] = registry.async_get_or_create(
                 config_entry_id=entry.entry_id,
                 identifiers={(DOMAIN, device.id)},
                 connections={(dr.CONNECTION_NETWORK_MAC, mac) for mac in device.macs},
@@ -430,9 +432,18 @@ def _register_devices(
                 sw_version=str(device.firmware),
                 hw_version=str(device.hardware),
                 suggested_area=room.name if room is not None else None,
-            )
+            ).id
         except dr.DeviceInfoError, dr.DeviceCollisionError:
             _LOGGER.warning(
                 "Could not register a %s: another device in the registry conflicts with it",
                 MODEL_NAMES[device.product_id],
             )
+    for device in account.devices():
+        if (registry_id := registry_ids.get(device.id)) is None:
+            continue
+        gateway_id = registry_ids.get(device.parent_id)
+        registry.async_update_device(
+            registry_id,
+            # The registry merges devices with a common MAC into one entry.
+            via_device_id=gateway_id if gateway_id != registry_id else None,
+        )
