@@ -162,8 +162,9 @@ class TionCloud:
     ) -> Callable[[], None]:
         """Call listener when a device confirms a command from elsewhere, e.g. the app.
 
-        It gets the device with nothing but the confirmed datapoints, which may be
-        none (an answer without values), before the account takes them. Reports and polls are no such news: they may lag behind.
+        It gets the device with nothing but the confirmed datapoints, possibly none,
+        before the account takes them. Reports and polls are no such news: they may
+        lag behind.
         """
         self._foreign_command_listeners.append(listener)
         return lambda: self._foreign_command_listeners.remove(listener)
