@@ -571,6 +571,31 @@ async def test_options_keep_presets_of_unknown_types(
     }
 
 
+@pytest.mark.parametrize(
+    "options",
+    [
+        pytest.param(
+            {CONF_PRESETS: {BREEZER_ID: {PRESET_ECO: {CONF_PRESET_TYPE: "future"}}}},
+            id="future",
+        )
+    ],
+)
+async def test_options_preset_add_keeps_names_of_unknown_types_taken(
+    hass: HomeAssistant, init_integration: MockConfigEntry
+) -> None:
+    """A preset of a type this version does not know keeps its name.
+
+    Adding a preset under that name would overwrite it.
+    """
+    result = await _options_flow(
+        hass, init_integration, *TO_PRESETS, _menu("preset_add")
+    )
+
+    assert _select_options(result, CONF_PRESET_NAME) == [
+        name for name in SUPPORTED_PRESETS if name != PRESET_ECO
+    ]
+
+
 async def test_options_preset_config_saves_manual_preset(
     hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:

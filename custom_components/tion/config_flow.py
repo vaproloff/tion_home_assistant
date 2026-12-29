@@ -704,8 +704,8 @@ class TionOptionsFlow(OptionsFlowWithReload):
         )
 
     def _available_preset_names(self) -> list[str]:
-        """Return the supported preset names the breezer has not taken."""
-        presets = self._breezer_presets()
+        """Return the supported preset names no stored preset of the breezer has."""
+        presets = self._stored_presets()
         return [name for name in SUPPORTED_PRESETS if name not in presets]
 
     def _stored_presets(self) -> dict[str, Mapping[str, Any]]:
