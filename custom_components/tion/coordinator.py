@@ -5,7 +5,7 @@ from datetime import datetime
 import logging
 from typing import TYPE_CHECKING
 
-from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry, ConfigEntryState
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -18,14 +18,8 @@ from .api import (
     TionCloud,
     TionConnectionError,
 )
-from .const import (
-    DATA_START_FAILURES,
-    DISCONNECT_GRACE,
-    DOMAIN,
-    REAUTH_DATA_STALE,
-    REAUTH_STEP_STALE,
-    REFRESH_INTERVAL,
-)
+from .const import DISCONNECT_GRACE, DOMAIN, REFRESH_INTERVAL
+from .reauth import async_abort_reauth_flows, async_open_reauth
 
 if TYPE_CHECKING:
     from .pid_manager import TionPidManager
@@ -42,34 +36,6 @@ class TionRuntimeData:
 
 
 type TionConfigEntry = ConfigEntry[TionRuntimeData]
-
-
-@callback
-def async_abort_reauth_flows(
-    hass: HomeAssistant, entry: ConfigEntry, *, step_id: str | None = None
-) -> None:
-    """Abort the entry's open reauth flows, only those at step_id when given."""
-    for flow in hass.config_entries.flow.async_progress_by_handler(
-        DOMAIN,
-        match_context={"entry_id": entry.entry_id, "source": SOURCE_REAUTH},
-    ):
-        if step_id is None or flow["step_id"] == step_id:
-            hass.config_entries.flow.async_abort(flow["flow_id"])
-
-
-@callback
-def async_open_reauth(hass: HomeAssistant, entry: ConfigEntry, *, stale: bool) -> None:
-    """Open the sign-in form for the reason; a refusal replaces an outage form."""
-    if not stale:
-        # A flow past the first form is the user's work in progress.
-        async_abort_reauth_flows(hass, entry, step_id=REAUTH_STEP_STALE)
-    entry.async_start_reauth(hass, data={REAUTH_DATA_STALE: True} if stale else None)
-
-
-@callback
-def async_forget_failed_starts(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Drop the entry's failed-start record; return whether there was one."""
-    return hass.data.get(DATA_START_FAILURES, {}).pop(entry.entry_id, None) is not None
 
 
 class TionCoordinator(DataUpdateCoordinator[TionAccount]):

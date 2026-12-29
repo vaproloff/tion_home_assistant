@@ -80,8 +80,9 @@ from .const import (
     SUPPORTED_PRESETS,
     TionPresetType,
 )
-from .coordinator import TionConfigEntry, async_forget_failed_starts
+from .coordinator import TionConfigEntry
 from .pid_manager import breezer_speed_max, is_pid_set_up
+from .reauth import async_forget_failed_starts
 from .session import async_create_auth
 
 _LOGGER = logging.getLogger(__name__)
