@@ -339,7 +339,7 @@ class TionClimate(TionEntity[Breezer], ClimateEntity, RestoreEntity):
 
     async def _async_power_on(self, **changes: Any) -> None:
         async with self._regime_change():
-            # Neither would turn the breezer on: PID cannot step without CO2.
+            # No auto mode and no PID step to turn the breezer on.
             if not self._room_auto_enabled and not self._pid.can_step(
                 self.device_view.id
             ):

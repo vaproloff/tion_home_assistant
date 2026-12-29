@@ -6,7 +6,7 @@ from functools import partial
 import logging
 import math
 import time
-from typing import Any
+from typing import Any, NamedTuple
 
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
@@ -58,6 +58,14 @@ def is_pid_set_up(pid_options: Mapping[str, Any]) -> bool:
     return bool(
         pid_options.get(CONF_PID_ENABLED) and pid_options.get(CONF_CO2_SENSOR_ENTITY_ID)
     )
+
+
+class _StepData(NamedTuple):
+    """What a PID step computes from."""
+
+    breezer: Breezer
+    speed_max: int
+    co2: float
 
 
 class _BreezerPid:
@@ -117,12 +125,12 @@ class TionPidManager:
         return (pid := self._pids.get(breezer_id)) is not None and pid.active
 
     def can_step(self, breezer_id: str) -> bool:
-        """Return whether local PID drives the breezer and has a CO2 level."""
+        """Return whether local PID drives the breezer and nothing pauses its step."""
         pid = self._pids.get(breezer_id)
         return (
             pid is not None
             and pid.active
-            and self._sensor_value(pid.sensor) is not None
+            and isinstance(self._step_data(breezer_id, pid), _StepData)
         )
 
     def status(self, breezer_id: str) -> PidStatus:
@@ -279,7 +287,8 @@ class TionPidManager:
             pid.status = status
             self._notify(pid)
 
-    async def _async_regulate(self, breezer_id: str, pid: _BreezerPid) -> PidStatus:
+    def _step_data(self, breezer_id: str, pid: _BreezerPid) -> _StepData | PidStatus:
+        """Return what a step needs, or the status that pauses it."""
         if not self._coordinator.device_available(breezer_id):
             return PidStatus.PAUSED_DEVICE_UNAVAILABLE
         breezer = self._breezer(breezer_id)
@@ -292,13 +301,20 @@ class TionPidManager:
             return PidStatus.PAUSED_INVALID_DEVICE_DATA
         if (co2 := self._sensor_value(pid.sensor)) is None:
             return PidStatus.PAUSED_SENSOR_UNAVAILABLE
+        return _StepData(breezer, breezer.speed_max, co2)
+
+    async def _async_regulate(self, breezer_id: str, pid: _BreezerPid) -> PidStatus:
+        data = self._step_data(breezer_id, pid)
+        if isinstance(data, PidStatus):
+            return data
+        breezer, device_max_speed, co2 = data
         speed_min, speed_max = self.effective_limits(breezer_id)
         output = pid.controller.calculate(
             source_co2=co2,
             target_co2=self.target(breezer_id),
             speed_min=speed_min,
             speed_max=speed_max,
-            device_max_speed=breezer.speed_max,
+            device_max_speed=device_max_speed,
             now=time.monotonic(),
         )
         if not (changes := _command_changes(breezer, output)):
