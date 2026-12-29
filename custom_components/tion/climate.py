@@ -458,6 +458,8 @@ class TionClimate(TionEntity[Breezer], ClimateEntity, RestoreEntity):
             try:
                 yield
             finally:
+                # A snapshot that came during the change was not acted on.
+                self._yield_to_room_auto()
                 self.async_write_ha_state()
 
     @callback
@@ -475,13 +477,17 @@ class TionClimate(TionEntity[Breezer], ClimateEntity, RestoreEntity):
 
     @callback
     def _handle_coordinator_update(self) -> None:
-        # The room's cloud auto mode drives every breezer of the room; PID yields.
         if self._regime_lock.locked():
             return
+        self._yield_to_room_auto()
+        super()._handle_coordinator_update()
+
+    @callback
+    def _yield_to_room_auto(self) -> None:
+        # The room's cloud auto mode drives every breezer of the room; PID yields.
         if self._room_auto_enabled:
             self._pid_held = False
             self._release_preset()
-        super()._handle_coordinator_update()
 
     @callback
     def _handle_pid_update(self) -> None:

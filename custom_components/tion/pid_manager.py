@@ -126,8 +126,9 @@ class TionPidManager:
         """Let local PID drive the breezer; a running PID just steps now."""
         if (pid := self._pids.get(breezer_id)) is None:
             raise ValueError("Local PID is not set up for this breezer")
-        if self._stopped:
-            # A change of the regime may end after the entry is unloaded.
+        if self._stopped or self._room_auto_enabled(breezer_id):
+            # A change of the regime may end after the entry is unloaded, or after
+            # the room's auto mode took the breezer.
             return
         if not pid.active:
             pid.active = True

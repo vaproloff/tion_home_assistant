@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
+from contextlib import AbstractContextManager, nullcontext as does_not_raise
 from dataclasses import replace
 from datetime import timedelta
 from functools import partial
@@ -1581,6 +1582,63 @@ async def test_failed_change_keeps_pid(
 
     assert (_pid_state(hass), _preset_mode(hass)) == (pid, preset_mode)
     assert _attributes(hass, BREEZER_4S)["speed"] == speed
+
+
+@pytest.mark.parametrize(
+    ("pick", "change", "error", "outcome"),
+    [
+        pytest.param("eco", "off", None, does_not_raise(), id="eco_off"),
+        pytest.param(
+            "pid",
+            "4",
+            TionConnectionError("down"),
+            pytest.raises(HomeAssistantError),
+            id="pid_speed_fails",
+        ),
+        pytest.param(
+            "eco",
+            "4",
+            TionConnectionError("down"),
+            pytest.raises(HomeAssistantError),
+            id="eco_speed_fails",
+        ),
+    ],
+)
+@pytest.mark.parametrize("options", [pytest.param(PID_PRESETS, id="presets")])
+@pytest.mark.usefixtures("init_integration")
+async def test_room_auto_turned_on_in_the_app_during_a_change(
+    hass: HomeAssistant,
+    cloud: FakeTionCloud,
+    monkeypatch: pytest.MonkeyPatch,
+    pick: str,
+    change: str,
+    error: TionConnectionError | None,
+    outcome: AbstractContextManager[object],
+) -> None:
+    """The room's auto mode has the breezer once the change ends."""
+    hass.states.async_set(PID_SENSOR, "1200")
+    await _take(hass, pick)
+    release = asyncio.Event()
+    send = cloud.async_command
+
+    async def answer_late(command: DeviceCommand) -> None:
+        await release.wait()
+        await send(command)
+
+    monkeypatch.setattr(cloud, "async_command", answer_late)
+    cloud.command_error = error
+    pressed = asyncio.create_task(_take(hass, change))
+    await asyncio.sleep(0)
+
+    _room_auto(cloud, enabled=True)
+    release.set()
+    with outcome:
+        await pressed
+
+    assert (_pid_state(hass), _preset_mode(hass)) == (
+        ("auto", False, "inactive"),
+        "none",
+    )
 
 
 @pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])
