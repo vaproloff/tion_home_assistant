@@ -74,7 +74,7 @@ def pid_options(breezer_id: str = BREEZER_4S, **overrides: Any) -> dict[str, Any
 
 
 class FakeLogin:
-    """The login steps of TionAuth the config flow takes.
+    """The login steps of TionLogin the config flow takes.
 
     A step is recorded in `calls` with its arguments when called, then raises
     the error `errors` holds under its name. Given a `hold`, the next request

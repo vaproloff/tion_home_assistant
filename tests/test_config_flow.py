@@ -16,16 +16,13 @@ from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import ClientSessionGenerator
 
 from custom_components.tion.api import TionAccount
-from custom_components.tion.api.auth import (
-    LOGIN_ERROR_CODE_EXPIRED,
-    LOGIN_ERROR_INVALID_AUTH,
-    LOGIN_ERROR_INVALID_CAPTCHA,
-    LOGIN_ERROR_INVALID_CODE,
-    LOGIN_ERROR_PASSWORD_NOT_SET,
-    TionLoginError,
-)
 from custom_components.tion.api.device_key import TionDeviceKey
-from custom_components.tion.api.exceptions import TionApiError, TionConnectionError
+from custom_components.tion.api.exceptions import (
+    TionApiError,
+    TionConnectionError,
+    TionLoginError,
+    TionLoginReason,
+)
 from custom_components.tion.captcha_view import captcha_url
 from custom_components.tion.config_flow import (
     CONF_BREEZER_ID,
@@ -1538,7 +1535,11 @@ async def test_captcha_token_requests_code(
     [
         pytest.param({}, id="success"),
         pytest.param(
-            {"async_get_confirmation_code": TionLoginError(LOGIN_ERROR_INVALID_AUTH)},
+            {
+                "async_get_confirmation_code": TionLoginError(
+                    TionLoginReason.INVALID_AUTH
+                )
+            },
             id="failure",
         ),
     ],
@@ -1563,10 +1564,12 @@ async def test_captcha_phase_drops_the_password(
     ("error", "key"),
     [
         pytest.param(
-            TionLoginError(LOGIN_ERROR_INVALID_CAPTCHA), "invalid_captcha", id="captcha"
+            TionLoginError(TionLoginReason.INVALID_CAPTCHA),
+            "invalid_captcha",
+            id="captcha",
         ),
         pytest.param(
-            TionLoginError(LOGIN_ERROR_INVALID_AUTH), "invalid_auth", id="auth"
+            TionLoginError(TionLoginReason.INVALID_AUTH), "invalid_auth", id="auth"
         ),
         pytest.param(TionConnectionError("down"), "cannot_connect", id="network"),
         pytest.param(TionApiError("weird"), "unknown", id="api"),
@@ -1605,13 +1608,13 @@ async def test_captcha_failure_returns_to_user_form_with_error(
     assert url_key.description == {"suggested_value": "http://localhost"}
 
 
-async def test_retry_after_captcha_failure_uses_new_session(
+async def test_retry_after_captcha_failure_uses_new_login(
     hass: HomeAssistant, logins: list[FakeLogin]
 ) -> None:
     """Resubmitting credentials starts over with a fresh device key."""
     flow_id = (await _submit_login(hass))["flow_id"]
     logins[0].errors["async_get_confirmation_code"] = TionLoginError(
-        LOGIN_ERROR_INVALID_CAPTCHA
+        TionLoginReason.INVALID_CAPTCHA
     )
     await _solve_captcha(hass, flow_id)
 
@@ -1658,7 +1661,9 @@ async def test_code_step_creates_entry_without_password(
     ("error", "key"),
     [
         pytest.param(
-            TionLoginError(LOGIN_ERROR_INVALID_CODE), "invalid_code", id="wrong_code"
+            TionLoginError(TionLoginReason.INVALID_CODE),
+            "invalid_code",
+            id="wrong_code",
         ),
         pytest.param(TionConnectionError("down"), "cannot_connect", id="network"),
         pytest.param(RuntimeError("bug"), "unknown", id="unexpected"),
@@ -1712,7 +1717,7 @@ async def test_code_expired_returns_to_user_form(
 ) -> None:
     """An expired e-mail token needs a new captcha, so the flow starts over."""
     flow_id = (await _to_code_step(hass))["flow_id"]
-    logins[0].errors["async_get_token"] = TionLoginError(LOGIN_ERROR_CODE_EXPIRED)
+    logins[0].errors["async_get_token"] = TionLoginError(TionLoginReason.CODE_EXPIRED)
 
     result = await hass.config_entries.flow.async_configure(
         flow_id, {CONF_CODE: "6483"}
@@ -1729,7 +1734,7 @@ async def test_password_token_aborts(
     """Accounts without a permanent password cannot log in from HA."""
     flow_id = (await _to_code_step(hass))["flow_id"]
     logins[0].errors["async_check_confirmation_code"] = TionLoginError(
-        LOGIN_ERROR_PASSWORD_NOT_SET
+        TionLoginReason.PASSWORD_NOT_SET
     )
 
     result = await hass.config_entries.flow.async_configure(
@@ -1877,7 +1882,7 @@ async def test_reauth_captcha_failure_returns_to_reauth_form(
     flow_id = (await entry.start_reauth_flow(hass, data=init_extra))["flow_id"]
     await hass.config_entries.flow.async_configure(flow_id, {CONF_PASSWORD: "wrong"})
     logins[0].errors["async_get_confirmation_code"] = TionLoginError(
-        LOGIN_ERROR_INVALID_AUTH
+        TionLoginReason.INVALID_AUTH
     )
 
     done = await hass.config_entries.flow.async_configure(
@@ -1902,7 +1907,7 @@ async def test_reauth_code_expired_returns_to_the_same_form(
     flow_id = (await entry.start_reauth_flow(hass, data=init_extra))["flow_id"]
     await hass.config_entries.flow.async_configure(flow_id, {CONF_PASSWORD: "secret"})
     await _solve_captcha(hass, flow_id)
-    logins[0].errors["async_get_token"] = TionLoginError(LOGIN_ERROR_CODE_EXPIRED)
+    logins[0].errors["async_get_token"] = TionLoginError(TionLoginReason.CODE_EXPIRED)
 
     result = await hass.config_entries.flow.async_configure(
         flow_id, {CONF_CODE: "6483"}

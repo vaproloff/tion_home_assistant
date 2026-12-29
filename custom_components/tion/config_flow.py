@@ -37,17 +37,17 @@ from homeassistant.const import (
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 
-from .api.auth import (
-    LOGIN_ERROR_CODE_EXPIRED,
-    LOGIN_ERROR_PASSWORD_NOT_SET,
-    TionAuth,
+from .api import (
+    Breezer,
+    TionAccount,
+    TionConnectionError,
+    TionDeviceKey,
+    TionLogin,
     TionLoginError,
+    TionLoginReason,
     TionTokens,
+    view,
 )
-from .api.device_key import TionDeviceKey
-from .api.exceptions import TionConnectionError
-from .api.model import TionAccount
-from .api.views import Breezer, view
 from .captcha_view import (
     CAPTCHA_STEP_ID,
     async_register_captcha_view,
@@ -95,7 +95,7 @@ from .options import (
 )
 from .pid_manager import breezer_speed_max
 from .reauth import async_forget_failed_starts
-from .session import async_create_auth
+from .session import async_create_login
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -145,7 +145,7 @@ class TionConfigFlow(ConfigFlow, domain=DOMAIN):
         self._email = ""
         self._password = ""
         self._captcha_base_url: str | None = None
-        self._auth: TionAuth | None = None
+        self._login: TionLogin | None = None
         self._login_error: str | None = None
         self._reauth_step = "reauth_confirm"
 
@@ -252,9 +252,9 @@ class TionConfigFlow(ConfigFlow, domain=DOMAIN):
         # is carried back to the credentials form instead of shown here.
         password, self._password = self._password, ""
         if TYPE_CHECKING:
-            assert self._auth is not None
+            assert self._login is not None
         try:
-            await self._auth.async_get_confirmation_code(
+            await self._login.async_get_confirmation_code(
                 self._email, password, user_input[CONF_CAPTCHA_TOKEN]
             )
         except TionLoginError as err:
@@ -274,20 +274,21 @@ class TionConfigFlow(ConfigFlow, domain=DOMAIN):
         """Ask for the code from the e-mail and finish the login."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            auth = self._auth
+            login = self._login
             if TYPE_CHECKING:
-                assert auth is not None
+                assert login is not None
             try:
-                await auth.async_check_confirmation_code(user_input[CONF_CODE])
-                tokens = await auth.async_get_token()
+                await login.async_check_confirmation_code(user_input[CONF_CODE])
+                tokens = await login.async_get_token()
             except TionLoginError as err:
-                if err.reason == LOGIN_ERROR_PASSWORD_NOT_SET:
-                    return self.async_abort(reason=LOGIN_ERROR_PASSWORD_NOT_SET)
-                if err.reason == LOGIN_ERROR_CODE_EXPIRED:
+                if err.reason == TionLoginReason.PASSWORD_NOT_SET:
+                    return self.async_abort(reason=TionLoginReason.PASSWORD_NOT_SET)
+                if err.reason == TionLoginReason.CODE_EXPIRED:
                     self._login_error = err.reason
                     if self.source == SOURCE_REAUTH:
                         return await self._async_reauth_form()
                     return await self.async_step_user()
+                # The login reasons are the form's error keys.
                 errors["base"] = err.reason
             except TionConnectionError:
                 errors["base"] = "cannot_connect"
@@ -295,7 +296,7 @@ class TionConfigFlow(ConfigFlow, domain=DOMAIN):
                 _LOGGER.exception("Unexpected error finishing the Tion login")
                 errors["base"] = "unknown"
             else:
-                return self._finish_login(auth.device_key, tokens)
+                return self._finish_login(login.device_key, tokens)
 
         return self.async_show_form(
             step_id="code",
@@ -340,7 +341,7 @@ class TionConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def _async_start_login(self, password: str) -> ConfigFlowResult:
         self._password = password
-        self._auth = await async_create_auth(self.hass, TionDeviceKey.generate())
+        self._login = await async_create_login(self.hass, TionDeviceKey.generate())
         return await self.async_step_captcha()
 
     def _pop_login_error(self) -> dict[str, str]:

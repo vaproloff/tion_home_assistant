@@ -3,11 +3,16 @@
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .api.auth import TionAuth, TionTokens
-from .api.cloud import TionCloud
-from .api.device_key import TionDeviceKey
-from .api.nats import TaskFactory
-from .api.transport import TionTransport, create_ssl_context
+from .api import (
+    TaskFactory,
+    TionAuth,
+    TionCloud,
+    TionDeviceKey,
+    TionLogin,
+    TionTokens,
+    TionTransport,
+    create_ssl_context,
+)
 
 
 async def async_create_transport(hass: HomeAssistant) -> TionTransport:
@@ -16,13 +21,11 @@ async def async_create_transport(hass: HomeAssistant) -> TionTransport:
     return TionTransport(async_get_clientsession(hass), ssl_context)
 
 
-async def async_create_auth(
-    hass: HomeAssistant,
-    device_key: TionDeviceKey,
-    tokens: TionTokens | None = None,
-) -> TionAuth:
-    """Create a session on Home Assistant's shared HTTP client."""
-    return TionAuth(await async_create_transport(hass), device_key, tokens)
+async def async_create_login(
+    hass: HomeAssistant, device_key: TionDeviceKey
+) -> TionLogin:
+    """Create a login on Home Assistant's shared HTTP client."""
+    return TionLogin(await async_create_transport(hass), device_key)
 
 
 async def async_create_cloud(

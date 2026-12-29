@@ -1,4 +1,4 @@
-"""Tests for the Tion v4 account session."""
+"""Tests for the Tion v4 login and account session."""
 
 import asyncio
 import base64
@@ -13,16 +13,11 @@ from cryptography.hazmat.primitives.asymmetric import ec
 import pytest
 
 from custom_components.tion.api.auth import (
-    LOGIN_ERROR_CODE_EXPIRED,
-    LOGIN_ERROR_INVALID_AUTH,
-    LOGIN_ERROR_INVALID_CAPTCHA,
-    LOGIN_ERROR_INVALID_CODE,
-    LOGIN_ERROR_PASSWORD_NOT_SET,
     RENEW_RETRY_INTERVAL,
     RENEW_STALE_AFTER,
     SVC_ACCOUNT,
     TionAuth,
-    TionLoginError,
+    TionLogin,
     TionTokens,
 )
 from custom_components.tion.api.device_key import TionDeviceKey, sha256_b64url
@@ -31,6 +26,8 @@ from custom_components.tion.api.exceptions import (
     TionAuthError,
     TionAuthStaleError,
     TionConnectionError,
+    TionLoginError,
+    TionLoginReason,
 )
 from custom_components.tion.api.protobuf import ProtoMessage, encode_bytes
 
@@ -93,10 +90,10 @@ def _sha256(text: str) -> bytes:
     return hashlib.sha256(text.encode()).digest()
 
 
-async def _auth_with_code_sent(transport: ScriptedTransport) -> TionAuth:
-    auth = TionAuth(transport, TionDeviceKey.generate())
-    await auth.async_get_confirmation_code("user@example.com", "secret", "captcha")
-    return auth
+async def _login_with_code_sent(transport: ScriptedTransport) -> TionLogin:
+    login = TionLogin(transport, TionDeviceKey.generate())
+    await login.async_get_confirmation_code("user@example.com", "secret", "captcha")
+    return login
 
 
 async def test_login_chain_sends_linked_verifiers_and_registers_key() -> None:
@@ -105,13 +102,11 @@ async def test_login_chain_sends_linked_verifiers_and_registers_key() -> None:
         encode_bytes(1, EMAIL_TOKEN), encode_bytes(2, LOGIN_TOKEN), TOKEN_RESPONSE
     )
     device_key = TionDeviceKey.generate()
-    auth = TionAuth(transport, device_key)
-    seen: list[TionTokens] = []
-    auth.add_update_listener(seen.append)
+    login = TionLogin(transport, device_key)
 
-    await auth.async_get_confirmation_code("user@example.com", "secret", "captcha")
-    await auth.async_check_confirmation_code("6483")
-    tokens = await auth.async_get_token()
+    await login.async_get_confirmation_code("user@example.com", "secret", "captcha")
+    await login.async_check_confirmation_code("6483")
+    tokens = await login.async_get_token()
 
     get_code, check_code, get_token = transport.calls
     assert [call.method for call in transport.calls] == [
@@ -154,30 +149,28 @@ async def test_login_chain_sends_linked_verifiers_and_registers_key() -> None:
         access_expires_at=NOW + ACCESS_TTL,
         refresh_expires_at=NOW + REFRESH_TTL,
     )
-    assert auth.tokens == tokens
-    assert seen == [tokens]
 
 
 @pytest.mark.parametrize(
     ("code", "reason"),
     [
-        pytest.param(2, LOGIN_ERROR_INVALID_CAPTCHA, id="captcha"),
-        pytest.param(3, LOGIN_ERROR_INVALID_AUTH, id="password"),
-        pytest.param(4, LOGIN_ERROR_INVALID_AUTH, id="email"),
-        pytest.param(5, LOGIN_ERROR_INVALID_AUTH, id="access_denied"),
+        pytest.param(2, TionLoginReason.INVALID_CAPTCHA, id="captcha"),
+        pytest.param(3, TionLoginReason.INVALID_AUTH, id="password"),
+        pytest.param(4, TionLoginReason.INVALID_AUTH, id="email"),
+        pytest.param(5, TionLoginReason.INVALID_AUTH, id="access_denied"),
     ],
 )
 async def test_get_confirmation_code_rejections(
-    code: int, reason: str, caplog: pytest.LogCaptureFixture
+    code: int, reason: TionLoginReason, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Known GetConfirmationCode errors become config flow error keys."""
+    """Known GetConfirmationCode errors become login reasons."""
     caplog.set_level(logging.DEBUG)
-    auth = TionAuth(
+    login = TionLogin(
         ScriptedTransport(error_response(code, "nope")), TionDeviceKey.generate()
     )
 
     with pytest.raises(TionLoginError) as exc_info:
-        await auth.async_get_confirmation_code("user@example.com", "bad", "captcha")
+        await login.async_get_confirmation_code("user@example.com", "bad", "captcha")
 
     assert exc_info.value.reason == reason
     assert "nope" in caplog.text
@@ -186,20 +179,20 @@ async def test_get_confirmation_code_rejections(
 
 async def test_unmapped_login_error_is_api_error() -> None:
     """An unexpected server error code is an API error, not a login error."""
-    auth = TionAuth(
+    login = TionLogin(
         ScriptedTransport(error_response(1, "nope")), TionDeviceKey.generate()
     )
 
     with pytest.raises(TionApiError):
-        await auth.async_get_confirmation_code("user@example.com", "pw", "captcha")
+        await login.async_get_confirmation_code("user@example.com", "pw", "captcha")
 
 
 async def test_empty_login_response_is_api_error() -> None:
     """A response with neither result nor error is an API error."""
-    auth = TionAuth(ScriptedTransport(b""), TionDeviceKey.generate())
+    login = TionLogin(ScriptedTransport(b""), TionDeviceKey.generate())
 
     with pytest.raises(TionApiError):
-        await auth.async_get_confirmation_code("user@example.com", "pw", "captcha")
+        await login.async_get_confirmation_code("user@example.com", "pw", "captcha")
 
 
 @pytest.mark.parametrize(
@@ -214,9 +207,9 @@ async def test_check_code_accepts_decorated_digits(code: str, sent: int) -> None
     transport = ScriptedTransport(
         encode_bytes(1, EMAIL_TOKEN), encode_bytes(2, LOGIN_TOKEN)
     )
-    auth = await _auth_with_code_sent(transport)
+    login = await _login_with_code_sent(transport)
 
-    await auth.async_check_confirmation_code(code)
+    await login.async_check_confirmation_code(code)
 
     assert transport.calls[1].request.get_int(1) == sent
 
@@ -232,32 +225,32 @@ async def test_check_code_accepts_decorated_digits(code: str, sent: int) -> None
 async def test_check_code_rejects_non_numeric_without_calling(code: str) -> None:
     """A code that cannot be a uint32 fails locally as invalid_code."""
     transport = ScriptedTransport(encode_bytes(1, EMAIL_TOKEN))
-    auth = await _auth_with_code_sent(transport)
+    login = await _login_with_code_sent(transport)
 
     with pytest.raises(TionLoginError) as exc_info:
-        await auth.async_check_confirmation_code(code)
+        await login.async_check_confirmation_code(code)
 
-    assert exc_info.value.reason == LOGIN_ERROR_INVALID_CODE
+    assert exc_info.value.reason == TionLoginReason.INVALID_CODE
     assert len(transport.calls) == 1
 
 
 @pytest.mark.parametrize(
     ("code", "reason"),
     [
-        pytest.param(2, LOGIN_ERROR_INVALID_CODE, id="wrong_code"),
-        pytest.param(3, LOGIN_ERROR_CODE_EXPIRED, id="email_token_expired"),
-        pytest.param(6, LOGIN_ERROR_INVALID_AUTH, id="account_not_exists"),
+        pytest.param(2, TionLoginReason.INVALID_CODE, id="wrong_code"),
+        pytest.param(3, TionLoginReason.CODE_EXPIRED, id="email_token_expired"),
+        pytest.param(6, TionLoginReason.INVALID_AUTH, id="account_not_exists"),
     ],
 )
-async def test_check_code_rejections(code: int, reason: str) -> None:
-    """Known CheckConfirmationCode errors become config flow error keys."""
+async def test_check_code_rejections(code: int, reason: TionLoginReason) -> None:
+    """Known CheckConfirmationCode errors become login reasons."""
     transport = ScriptedTransport(
         encode_bytes(1, EMAIL_TOKEN), error_response(code, "nope", field=3)
     )
-    auth = await _auth_with_code_sent(transport)
+    login = await _login_with_code_sent(transport)
 
     with pytest.raises(TionLoginError) as exc_info:
-        await auth.async_check_confirmation_code("1111")
+        await login.async_check_confirmation_code("1111")
 
     assert exc_info.value.reason == reason
 
@@ -265,12 +258,12 @@ async def test_check_code_rejections(code: int, reason: str) -> None:
 async def test_password_token_means_password_not_set() -> None:
     """A PasswordToken instead of a LoginToken means no permanent password."""
     transport = ScriptedTransport(encode_bytes(1, EMAIL_TOKEN), encode_bytes(1, b"pwd"))
-    auth = await _auth_with_code_sent(transport)
+    login = await _login_with_code_sent(transport)
 
     with pytest.raises(TionLoginError) as exc_info:
-        await auth.async_check_confirmation_code("1111")
+        await login.async_check_confirmation_code("1111")
 
-    assert exc_info.value.reason == LOGIN_ERROR_PASSWORD_NOT_SET
+    assert exc_info.value.reason == TionLoginReason.PASSWORD_NOT_SET
 
 
 async def test_code_retry_reuses_email_verifier() -> None:
@@ -280,11 +273,11 @@ async def test_code_retry_reuses_email_verifier() -> None:
         error_response(2, "nope", field=3),
         encode_bytes(2, LOGIN_TOKEN),
     )
-    auth = await _auth_with_code_sent(transport)
+    login = await _login_with_code_sent(transport)
     with pytest.raises(TionLoginError):
-        await auth.async_check_confirmation_code("1111")
+        await login.async_check_confirmation_code("1111")
 
-    await auth.async_check_confirmation_code("2222")
+    await login.async_check_confirmation_code("2222")
 
     first, second = transport.calls[1].request, transport.calls[2].request
     assert first.get_str(3) == second.get_str(3)
@@ -298,14 +291,13 @@ async def test_get_token_login_token_expired_needs_new_login() -> None:
         encode_bytes(2, LOGIN_TOKEN),
         error_response(2, "nope"),
     )
-    auth = await _auth_with_code_sent(transport)
-    await auth.async_check_confirmation_code("1111")
+    login = await _login_with_code_sent(transport)
+    await login.async_check_confirmation_code("1111")
 
     with pytest.raises(TionLoginError) as exc_info:
-        await auth.async_get_token()
+        await login.async_get_token()
 
-    assert exc_info.value.reason == LOGIN_ERROR_CODE_EXPIRED
-    assert auth.tokens is None
+    assert exc_info.value.reason == TionLoginReason.CODE_EXPIRED
 
 
 @pytest.mark.parametrize(
@@ -326,23 +318,21 @@ async def test_get_token_failures(response: bytes, error: type[Exception]) -> No
     transport = ScriptedTransport(
         encode_bytes(1, EMAIL_TOKEN), encode_bytes(2, LOGIN_TOKEN), response
     )
-    auth = await _auth_with_code_sent(transport)
-    await auth.async_check_confirmation_code("1111")
+    login = await _login_with_code_sent(transport)
+    await login.async_check_confirmation_code("1111")
 
     with pytest.raises(error):
-        await auth.async_get_token()
-
-    assert auth.tokens is None
+        await login.async_get_token()
 
 
 async def test_steps_out_of_order_raise() -> None:
     """Checking a code before requesting one is a programming error."""
-    auth = TionAuth(ScriptedTransport(), TionDeviceKey.generate())
+    login = TionLogin(ScriptedTransport(), TionDeviceKey.generate())
 
     with pytest.raises(RuntimeError):
-        await auth.async_check_confirmation_code("1111")
+        await login.async_check_confirmation_code("1111")
     with pytest.raises(RuntimeError):
-        await auth.async_get_token()
+        await login.async_get_token()
 
 
 async def test_ensure_valid_keeps_fresh_token() -> None:
@@ -491,14 +481,6 @@ async def test_renew_error_starts_empty_and_survives_connection_errors() -> None
     with pytest.raises(TionConnectionError):
         await auth.async_renew_access()
     assert auth.renew_error is None
-
-
-async def test_not_logged_in_is_auth_error() -> None:
-    """A session without tokens cannot produce an access token."""
-    auth = TionAuth(ScriptedTransport(), TionDeviceKey.generate())
-
-    with pytest.raises(TionAuthError):
-        await auth.async_ensure_valid()
 
 
 @pytest.mark.parametrize(

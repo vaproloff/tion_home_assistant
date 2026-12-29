@@ -6,7 +6,7 @@ from typing import Any
 from unittest.mock import patch
 
 from custom_components.tion import session
-from custom_components.tion.api.auth import TionAuth, TionTokens
+from custom_components.tion.api.auth import TionAuth, TionLogin, TionTokens
 from custom_components.tion.api.device_key import TionDeviceKey
 from custom_components.tion.api.nats import TaskFactory
 from custom_components.tion.api.transport import TionTransport, create_ssl_context
@@ -34,15 +34,14 @@ async def test_create_transport_uses_shared_session(hass: HomeAssistant) -> None
     executor_job.assert_called_once_with(create_ssl_context)
 
 
-async def test_create_auth_binds_key_and_tokens(hass: HomeAssistant) -> None:
-    """The session helper builds a TionAuth for the given key and tokens."""
+async def test_create_login_binds_key(hass: HomeAssistant) -> None:
+    """The session helper builds a TionLogin for the given key."""
     key = TionDeviceKey.generate()
 
-    auth = await session.async_create_auth(hass, key, TOKENS)
+    login = await session.async_create_login(hass, key)
 
-    assert isinstance(auth, TionAuth)
-    assert auth.device_key is key
-    assert auth.tokens == TOKENS
+    assert isinstance(login, TionLogin)
+    assert login.device_key is key
 
 
 class RecordingCloud:

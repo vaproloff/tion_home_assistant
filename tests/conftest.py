@@ -68,7 +68,7 @@ def logins(enable_custom_integrations: None) -> Iterator[list[FakeLogin]]:
         started.append(FakeLogin(device_key))
         return started[-1]
 
-    with patch("custom_components.tion.config_flow.async_create_auth", start):
+    with patch("custom_components.tion.config_flow.async_create_login", start):
         yield started
 
 

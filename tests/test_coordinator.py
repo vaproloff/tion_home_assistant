@@ -328,7 +328,7 @@ async def test_refusal_keeps_a_flow_the_user_is_working_through(
     assert reauth_steps(hass) == [REAUTH_STEP_STALE]
     [flow_id] = reauth_flows(hass)
     with (
-        patch("custom_components.tion.config_flow.async_create_auth", AsyncMock()),
+        patch("custom_components.tion.config_flow.async_create_login", AsyncMock()),
         patch("custom_components.tion.config_flow.async_register_captcha_view"),
     ):
         await hass.config_entries.flow.async_configure(flow_id, {CONF_PASSWORD: "pw"})

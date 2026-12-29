@@ -1,5 +1,7 @@
 """Tion integration errors."""
 
+from enum import StrEnum
+
 
 class TionError(Exception):
     """Base Tion client error."""
@@ -11,6 +13,25 @@ class TionAuthError(TionError):
 
 class TionAuthStaleError(TionAuthError):
     """Renewals have been failing for an hour: maybe an outage, not a refusal."""
+
+
+class TionLoginReason(StrEnum):
+    """Why a login step was rejected."""
+
+    INVALID_AUTH = "invalid_auth"
+    INVALID_CAPTCHA = "invalid_captcha"
+    INVALID_CODE = "invalid_code"
+    CODE_EXPIRED = "code_expired"
+    PASSWORD_NOT_SET = "password_not_set"
+
+
+class TionLoginError(TionAuthError):
+    """A login step was rejected for a known reason."""
+
+    def __init__(self, reason: TionLoginReason, message: str = "") -> None:
+        """Keep the reason of the rejection."""
+        super().__init__(f"{reason}: {message}" if message else reason)
+        self.reason = reason
 
 
 class TionConnectionError(TionError):

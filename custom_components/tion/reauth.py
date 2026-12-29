@@ -5,7 +5,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
-from .api.auth import RENEW_STALE_AFTER
+from .api import RENEW_STALE_AFTER
 from .const import DOMAIN, REAUTH_DATA_STALE, REAUTH_STEP_STALE
 
 DATA_START_FAILURES: HassKey[dict[str, float]] = HassKey(f"{DOMAIN}.start_failures")
