@@ -3015,6 +3015,25 @@ async def test_room_auto_left_while_the_fan_stands(
 
 
 @pytest.mark.parametrize(
+    "account",
+    [
+        pytest.param(
+            set_values(
+                default_account(),
+                BREEZER_4S,
+                dps(PROFILE_4S, on_off=True, fan_speed_level=0),
+            ),
+            id="on_at_0",
+        )
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_running_breezer_that_reports_speed_0(hass: HomeAssistant) -> None:
+    """A 4S reports it for a moment after it is turned on, then goes to 1."""
+    assert _shown(hass) == ("heat", "heating", "1", 0)
+
+
+@pytest.mark.parametrize(
     "account", [pytest.param(_stopped_by_the_room_auto(AUTO_ON), id="room_auto")]
 )
 @pytest.mark.parametrize("options", [pytest.param(PID_PRESETS, id="presets")])
