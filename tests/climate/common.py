@@ -36,7 +36,8 @@ from ..fake_cloud import (  # noqa: TID251, TID252
 CLIMATE_4S = "climate.bedroom_breezer_4s"
 
 
-def _command(device_id: str, *values: tuple[int, DPKind, Any]) -> tuple[str, Any]:
+def command_call(device_id: str, *values: tuple[int, DPKind, Any]) -> tuple[str, Any]:
+    """Return the call the fake cloud records for a command."""
     return (
         "command",
         DeviceCommand(device_id, tuple(DPValue(*value) for value in values)),
@@ -60,8 +61,8 @@ PID_PRESETS_MAY_TURN_OFF = pytest.mark.parametrize(
     "options",
     [pytest.param({**pid_options(pid_min_speed=0), **PRESETS}, id="may_turn_off")],
 )
-ON = _command(BREEZER_4S, (70, DPKind.BOOL, True))
-OFF = _command(BREEZER_4S, (70, DPKind.BOOL, False))
+ON = command_call(BREEZER_4S, (70, DPKind.BOOL, True))
+OFF = command_call(BREEZER_4S, (70, DPKind.BOOL, False))
 LEAVE_ROOM_AUTO = ("auto_control", (BEDROOM_ID, {"enabled": False}))
 ENTER_ROOM_AUTO = ("auto_control", (BEDROOM_ID, {"enabled": True}))
 HELD = ("local_pid", False, "inactive")
@@ -75,14 +76,16 @@ HELD_PID = {
 }
 
 
-def _attributes(hass: HomeAssistant, device_id: str) -> dict[str, Any]:
+def climate_attributes(hass: HomeAssistant, device_id: str) -> dict[str, Any]:
+    """Return the attributes of a breezer's climate."""
     return dict(
         hass.states.get(entity_id(hass, Platform.CLIMATE, device_id)).attributes
     )
 
 
-def _pid_state(hass: HomeAssistant) -> tuple[str | None, bool, str]:
-    attributes = _attributes(hass, BREEZER_4S)
+def pid_state(hass: HomeAssistant) -> tuple[str | None, bool, str]:
+    """Return the fan mode of the 4S, whether PID runs and its status."""
+    attributes = climate_attributes(hass, BREEZER_4S)
     return (
         attributes[ClimateEntityStateAttribute.FAN_MODE],
         attributes["pid_active"],
@@ -90,11 +93,14 @@ def _pid_state(hass: HomeAssistant) -> tuple[str | None, bool, str]:
     )
 
 
-def _preset_mode(hass: HomeAssistant) -> str:
-    return _attributes(hass, BREEZER_4S)[ClimateEntityStateAttribute.PRESET_MODE]
+def current_preset(hass: HomeAssistant) -> str:
+    """Return the preset mode of the 4S."""
+    return climate_attributes(hass, BREEZER_4S)[ClimateEntityStateAttribute.PRESET_MODE]
 
 
-def _shown(hass: HomeAssistant) -> tuple[str, str | None, str | None, int | None]:
+def shown_climate(
+    hass: HomeAssistant,
+) -> tuple[str, str | None, str | None, int | None]:
     """Return the state, what the breezer does, the fan mode and the speed."""
     state = hass.states.get(CLIMATE_4S)
     assert state is not None
@@ -106,7 +112,10 @@ def _shown(hass: HomeAssistant) -> tuple[str, str | None, str | None, int | None
     )
 
 
-async def _call(hass: HomeAssistant, service: str, device_id: str, **data: Any) -> None:
+async def call_climate(
+    hass: HomeAssistant, service: str, device_id: str, **data: Any
+) -> None:
+    """Call a climate service on a breezer."""
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         service,
@@ -115,8 +124,9 @@ async def _call(hass: HomeAssistant, service: str, device_id: str, **data: Any) 
     )
 
 
-async def _fan_mode(hass: HomeAssistant, fan_mode: str) -> None:
-    await _call(
+async def set_fan_mode(hass: HomeAssistant, fan_mode: str) -> None:
+    """Set the fan mode of the 4S."""
+    await call_climate(
         hass,
         ClimateService.SET_FAN_MODE,
         BREEZER_4S,
@@ -124,37 +134,42 @@ async def _fan_mode(hass: HomeAssistant, fan_mode: str) -> None:
     )
 
 
-async def _preset(hass: HomeAssistant, preset_mode: str) -> None:
-    await _call(
+async def set_preset(hass: HomeAssistant, preset_mode: str) -> None:
+    """Set the preset mode of the 4S."""
+    await call_climate(
         hass, ClimateService.SET_PRESET_MODE, BREEZER_4S, preset_mode=preset_mode
     )
 
 
-async def _take(hass: HomeAssistant, *steps: str) -> None:
+async def take_steps(hass: HomeAssistant, *steps: str) -> None:
+    """Turn the 4S off or on, or pick its fan mode or preset, step by step."""
     actions: dict[str, Callable[[], Awaitable[None]]] = {
-        "pid": lambda: _fan_mode(hass, "local_pid"),
-        "off": lambda: _call(hass, ClimateService.TURN_OFF, BREEZER_4S),
-        "on": lambda: _call(hass, ClimateService.TURN_ON, BREEZER_4S),
-        "1": lambda: _fan_mode(hass, "1"),
-        "4": lambda: _fan_mode(hass, "4"),
-        "auto": lambda: _fan_mode(hass, "auto"),
+        "pid": lambda: set_fan_mode(hass, "local_pid"),
+        "off": lambda: call_climate(hass, ClimateService.TURN_OFF, BREEZER_4S),
+        "on": lambda: call_climate(hass, ClimateService.TURN_ON, BREEZER_4S),
+        "1": lambda: set_fan_mode(hass, "1"),
+        "4": lambda: set_fan_mode(hass, "4"),
+        "auto": lambda: set_fan_mode(hass, "auto"),
     }
     for step in steps:
-        await actions.get(step, partial(_preset, hass, step))()
+        await actions.get(step, partial(set_preset, hass, step))()
         await hass.async_block_till_done()
 
 
-def _room_auto(cloud: FakeTionCloud, *, enabled: bool) -> None:
+def push_room_auto(cloud: FakeTionCloud, *, enabled: bool) -> None:
+    """Turn the room's auto mode on or off, as seen from the cloud."""
     cloud.push(
         set_room_auto(cloud.account, BEDROOM_ID, replace(BEDROOM_AUTO, enabled=enabled))
     )
 
 
-def _off(account: TionAccount) -> TionAccount:
+def powered_off(account: TionAccount) -> TionAccount:
+    """Return the account with the 4S turned off."""
     return set_values(account, BREEZER_4S, dps(PROFILE_4S, on_off=False))
 
 
-def _power_unknown(account: TionAccount) -> TionAccount:
+def without_power(account: TionAccount) -> TionAccount:
+    """Return the account with a 4S that does not report its power."""
     device = account.device(BREEZER_4S)
     assert device is not None
     (power,) = dps(PROFILE_4S, on_off=True)
@@ -165,13 +180,14 @@ def _power_unknown(account: TionAccount) -> TionAccount:
     )
 
 
-def _stopped_by_the_room_auto(account: TionAccount) -> TionAccount:
+def stopped_by_the_room_auto(account: TionAccount) -> TionAccount:
+    """Return the account with the 4S off and its fan at speed 0."""
     return set_values(
         account, BREEZER_4S, dps(PROFILE_4S, on_off=False, fan_speed_level=0)
     )
 
 
-def _restored(
+def restored_climate(
     state: str, extra: Mapping[str, Any]
 ) -> list[tuple[State, Mapping[str, Any]]]:
     """Return what the 4S climate stored before the restart."""

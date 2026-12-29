@@ -37,15 +37,15 @@ from .common import (  # noqa: TID251
     PRESETS,
     RUNNING,
     THREE,
-    _attributes,
-    _command,
-    _off,
-    _pid_state,
-    _power_unknown,
-    _preset_mode,
-    _restored,
-    _room_auto,
-    _take,
+    climate_attributes,
+    command_call,
+    current_preset,
+    pid_state,
+    powered_off,
+    push_room_auto,
+    restored_climate,
+    take_steps,
+    without_power,
 )
 
 AT_SPEED_1 = set_values(
@@ -85,7 +85,7 @@ STORED_RUNNING_PID = {
     [
         pytest.param(
             default_account(),
-            _restored(
+            restored_climate(
                 "heat",
                 {"pid_active": True, "preset_mode": None, "preset_baseline": None},
             ),
@@ -96,7 +96,7 @@ STORED_RUNNING_PID = {
         ),
         pytest.param(
             AUTO_ON,
-            _restored(
+            restored_climate(
                 "heat",
                 {"pid_active": True, "preset_mode": None, "preset_baseline": None},
             ),
@@ -107,7 +107,7 @@ STORED_RUNNING_PID = {
         ),
         pytest.param(
             AT_SPEED_1,
-            _restored(
+            restored_climate(
                 "heat",
                 {
                     "pid_active": False,
@@ -122,7 +122,7 @@ STORED_RUNNING_PID = {
         ),
         pytest.param(
             default_account(),
-            _restored(
+            restored_climate(
                 "heat",
                 {
                     "pid_active": False,
@@ -137,7 +137,7 @@ STORED_RUNNING_PID = {
         ),
         pytest.param(
             default_account(),
-            _restored(
+            restored_climate(
                 "heat",
                 {
                     "pid_active": True,
@@ -152,7 +152,7 @@ STORED_RUNNING_PID = {
         ),
         pytest.param(
             AT_SPEED_1,
-            _restored(
+            restored_climate(
                 "heat",
                 {
                     "pid_active": False,
@@ -167,7 +167,7 @@ STORED_RUNNING_PID = {
         ),
         pytest.param(
             AT_SPEED_1,
-            _restored(
+            restored_climate(
                 "heat",
                 {
                     "pid_active": False,
@@ -190,7 +190,7 @@ async def test_restore(
     hass: HomeAssistant, fan_mode: str, preset_mode: str, pid_active: bool
 ) -> None:
     """Local PID and the preset come back after a restart, if still valid."""
-    attributes = _attributes(hass, BREEZER_4S)
+    attributes = climate_attributes(hass, BREEZER_4S)
     assert (
         attributes[ClimateEntityStateAttribute.FAN_MODE],
         attributes[ClimateEntityStateAttribute.PRESET_MODE],
@@ -202,8 +202,8 @@ async def test_restore(
     ("account", "restore_data", "pid", "preset_mode", "stored"),
     [
         pytest.param(
-            _off(default_account()),
-            _restored("off", STORED_HELD_PID),
+            powered_off(default_account()),
+            restored_climate("off", STORED_HELD_PID),
             HELD,
             "none",
             STORED_HELD_PID,
@@ -211,7 +211,7 @@ async def test_restore(
         ),
         pytest.param(
             default_account(),
-            _restored("heat", STORED_ECO_OVER_SPEED),
+            restored_climate("heat", STORED_ECO_OVER_SPEED),
             RUNNING,
             "eco",
             STORED_ECO_OVER_SPEED,
@@ -219,7 +219,7 @@ async def test_restore(
         ),
         pytest.param(
             AT_SPEED_1,
-            _restored("heat", STORED_SLEEP_OVER_PID),
+            restored_climate("heat", STORED_SLEEP_OVER_PID),
             ("1", False, "inactive"),
             "sleep",
             STORED_SLEEP_OVER_PID,
@@ -227,7 +227,7 @@ async def test_restore(
         ),
         pytest.param(
             default_account(),
-            _restored("heat", STORED_RUNNING_PID),
+            restored_climate("heat", STORED_RUNNING_PID),
             RUNNING,
             "none",
             STORED_RUNNING_PID,
@@ -235,7 +235,7 @@ async def test_restore(
         ),
         pytest.param(
             default_account(),
-            _restored(
+            restored_climate(
                 "heat",
                 {
                     "pid_active": True,
@@ -266,7 +266,7 @@ async def test_restore_data_is_stored_as_before(
     running_pid also pins that core stores the data before
     async_will_remove_from_hass.
     """
-    assert (_pid_state(hass), _preset_mode(hass)) == (pid, preset_mode)
+    assert (pid_state(hass), current_preset(hass)) == (pid, preset_mode)
 
     assert await hass.config_entries.async_unload(config_entry.entry_id)
 
@@ -280,32 +280,32 @@ async def test_restore_data_is_stored_as_before(
     ("account", "restore_data", "pid", "preset_mode", "calls"),
     [
         pytest.param(
-            _off(default_account()),
-            _restored("off", HELD_PID),
+            powered_off(default_account()),
+            restored_climate("off", HELD_PID),
             HELD,
             "none",
             [],
             id="off",
         ),
         pytest.param(
-            _off(default_account()),
-            _restored("off", HELD_ECO),
+            powered_off(default_account()),
+            restored_climate("off", HELD_ECO),
             HELD,
             "eco",
             [],
             id="preset_off",
         ),
         pytest.param(
-            _power_unknown(default_account()),
-            _restored("off", HELD_PID),
+            without_power(default_account()),
+            restored_climate("off", HELD_PID),
             HELD,
             "none",
             [],
             id="unknown",
         ),
         pytest.param(
-            _off(default_account()),
-            _restored(
+            powered_off(default_account()),
+            restored_climate(
                 "off",
                 {
                     "pid_active": True,
@@ -315,7 +315,7 @@ async def test_restore_data_is_stored_as_before(
             ),
             RUNNING,
             "eco",
-            [_command(BREEZER_4S, (70, DPKind.BOOL, True), (140, DPKind.INT, 2))],
+            [command_call(BREEZER_4S, (70, DPKind.BOOL, True), (140, DPKind.INT, 2))],
             id="stored_by_2026_11_0",
         ),
     ],
@@ -332,8 +332,8 @@ async def test_restore_held_pid(
     calls: list[tuple[str, Any]],
 ) -> None:
     """Held PID outlives a restart; stored_by_2026_11_0 is a guard."""
-    assert (_pid_state(hass), cloud.calls) == (pid, calls)
-    assert _preset_mode(hass) == preset_mode
+    assert (pid_state(hass), cloud.calls) == (pid, calls)
+    assert current_preset(hass) == preset_mode
 
 
 @pytest.mark.parametrize(
@@ -342,7 +342,7 @@ async def test_restore_held_pid(
         pytest.param(
             PID_PRESETS,
             "1200",
-            _restored(
+            restored_climate(
                 "heat",
                 {
                     "pid_active": True,
@@ -357,7 +357,7 @@ async def test_restore_held_pid(
 @pytest.mark.usefixtures("init_integration")
 async def test_restore_pid_preset_keeps_its_limits(cloud: FakeTionCloud) -> None:
     """A restored PID preset keeps PID within the preset's limits."""
-    assert cloud.calls == [_command(BREEZER_4S, (140, DPKind.INT, 2))]
+    assert cloud.calls == [command_call(BREEZER_4S, (140, DPKind.INT, 2))]
 
 
 @pytest.mark.parametrize(
@@ -368,7 +368,7 @@ async def test_restore_pid_preset_keeps_its_limits(cloud: FakeTionCloud) -> None
                 default_account(), BREEZER_4S, dps(PROFILE_4S, fan_speed_level=1)
             ),
             PRESETS,
-            _restored(
+            restored_climate(
                 "heat",
                 {
                     "pid_active": False,
@@ -385,47 +385,51 @@ async def test_restore_drops_a_pid_baseline_once_pid_is_gone(
     hass: HomeAssistant,
 ) -> None:
     """A preset that would return to PID is not restored when PID is gone."""
-    assert _preset_mode(hass) == "none"
+    assert current_preset(hass) == "none"
 
 
 @pytest.mark.parametrize(
     ("options", "co2", "restore_data"),
-    [pytest.param(PID_PRESETS, "1200", _restored("off", HELD_ECO), id="presets")],
+    [
+        pytest.param(
+            PID_PRESETS, "1200", restored_climate("off", HELD_ECO), id="presets"
+        )
+    ],
 )
 @pytest.mark.usefixtures("init_integration")
 async def test_breezer_turned_on_during_the_restart(
     hass: HomeAssistant, cloud: FakeTionCloud
 ) -> None:
     """The speed shows; turning on here starts PID within the preset's limits."""
-    assert (_pid_state(hass), _preset_mode(hass), cloud.calls) == (THREE, "none", [])
+    assert (pid_state(hass), current_preset(hass), cloud.calls) == (THREE, "none", [])
 
-    await _take(hass, "on")
+    await take_steps(hass, "on")
 
-    assert (_pid_state(hass), _preset_mode(hass)) == (RUNNING, "eco")
-    assert _attributes(hass, BREEZER_4S)["speed"] == 2
+    assert (pid_state(hass), current_preset(hass)) == (RUNNING, "eco")
+    assert climate_attributes(hass, BREEZER_4S)["speed"] == 2
 
 
 @pytest.mark.parametrize(
     "restore_data",
     [
-        pytest.param(_restored("off", {"pid_active": True}), id="running"),
-        pytest.param(_restored("off", HELD_PID), id="held"),
+        pytest.param(restored_climate("off", {"pid_active": True}), id="running"),
+        pytest.param(restored_climate("off", HELD_PID), id="held"),
     ],
 )
 @pytest.mark.parametrize(
     ("account", "options", "co2"),
-    [pytest.param(_off(AUTO_ON), PID_PRESETS, "1200", id="room_auto")],
+    [pytest.param(powered_off(AUTO_ON), PID_PRESETS, "1200", id="room_auto")],
 )
 @pytest.mark.usefixtures("init_integration")
 async def test_room_auto_turned_on_during_the_restart(
     hass: HomeAssistant, cloud: FakeTionCloud
 ) -> None:
     """The room's auto mode wins over PID, running or held."""
-    assert (_pid_state(hass), cloud.calls) == (("auto", False, "inactive"), [])
+    assert (pid_state(hass), cloud.calls) == (("auto", False, "inactive"), [])
 
-    _room_auto(cloud, enabled=False)
+    push_room_auto(cloud, enabled=False)
 
-    assert _pid_state(hass) == THREE
+    assert pid_state(hass) == THREE
 
 
 @pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])
@@ -439,23 +443,26 @@ async def test_unconfirmed_off_outlives_a_reload(
     hass.states.async_set(PID_SENSOR, "1200")
     with patch("custom_components.tion.PLATFORMS", [Platform.CLIMATE]):
         await setup_entry(hass, config_entry, cloud, auth)
-        await _take(hass, "pid")
+        await take_steps(hass, "pid")
         cloud.command_error = TionConnectionError("down")
         with pytest.raises(HomeAssistantError):
-            await _take(hass, "off")
+            await take_steps(hass, "off")
         await hass.config_entries.async_unload(config_entry.entry_id)
-        reloaded = FakeTionCloud(_off(replace(cloud.account, connected=True)))
+        reloaded = FakeTionCloud(powered_off(replace(cloud.account, connected=True)))
 
         await setup_entry(hass, config_entry, reloaded, auth)
 
-    assert (_pid_state(hass), reloaded.calls) == (HELD, [])
+    assert (pid_state(hass), reloaded.calls) == (HELD, [])
 
 
 @pytest.mark.parametrize(
     ("account", "options", "restore_data"),
     [
         pytest.param(
-            _off(default_account()), {}, _restored("off", HELD_PID), id="no_pid"
+            powered_off(default_account()),
+            {},
+            restored_climate("off", HELD_PID),
+            id="no_pid",
         )
     ],
 )
@@ -464,7 +471,7 @@ async def test_restore_held_pid_once_pid_is_gone(
     hass: HomeAssistant, cloud: FakeTionCloud
 ) -> None:
     """Removing local PID while it is held leaves the breezer off."""
-    attributes = _attributes(hass, BREEZER_4S)
+    attributes = climate_attributes(hass, BREEZER_4S)
     assert attributes[ClimateEntityStateAttribute.FAN_MODE] == "3"
     assert cloud.calls == []
 
@@ -474,7 +481,7 @@ async def test_restore_held_pid_once_pid_is_gone(
     [
         pytest.param(
             pid_options(),
-            _restored(
+            restored_climate(
                 "heat",
                 {"pid_active": True, "preset_mode": None, "preset_baseline": None},
             ),
@@ -487,7 +494,7 @@ async def test_restored_local_pid_waits_for_its_sensor(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
     """After a restart PID keeps waiting for a sensor that loads later."""
-    attributes = _attributes(hass, BREEZER_4S)
+    attributes = climate_attributes(hass, BREEZER_4S)
     assert (
         attributes[ClimateEntityStateAttribute.FAN_MODE],
         attributes["pid_status"],
@@ -501,7 +508,7 @@ async def test_restored_local_pid_waits_for_its_sensor(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    attributes = _attributes(hass, BREEZER_4S)
+    attributes = climate_attributes(hass, BREEZER_4S)
     assert (attributes["pid_status"], attributes["speed"]) == ("running", 6)
 
 
@@ -531,7 +538,7 @@ async def test_regime_survives_a_reload(
     hass.states.async_set(PID_SENSOR, "1200")
     with patch("custom_components.tion.PLATFORMS", [Platform.CLIMATE]):
         await setup_entry(hass, config_entry, cloud, auth)
-        await _take(hass, *steps)
+        await take_steps(hass, *steps)
         # The stopped fake stays disconnected; the reload gets a new cloud.
         reloaded = FakeTionCloud(replace(cloud.account, connected=True))
 
@@ -542,4 +549,4 @@ async def test_regime_survives_a_reload(
             assert await hass.config_entries.async_reload(config_entry.entry_id)
             await hass.async_block_till_done()
 
-    assert (_pid_state(hass), _preset_mode(hass)) == (pid, preset_mode)
+    assert (pid_state(hass), current_preset(hass)) == (pid, preset_mode)

@@ -38,10 +38,10 @@ from .common import (  # noqa: TID251
     ENTER_ROOM_AUTO,
     LEAVE_ROOM_AUTO,
     OFF,
-    _attributes,
-    _call,
-    _command,
-    _shown,
+    call_climate,
+    climate_attributes,
+    command_call,
+    shown_climate,
 )
 
 
@@ -81,7 +81,7 @@ async def test_heater_decides_modes(
     features: ClimateEntityFeature,
 ) -> None:
     """Heating and the target temperature exist only with a heater."""
-    attributes = _attributes(hass, device_id)
+    attributes = climate_attributes(hass, device_id)
 
     assert attributes["hvac_modes"] == hvac_modes
     assert attributes[ATTR_SUPPORTED_FEATURES] == (
@@ -188,7 +188,7 @@ async def test_fan_modes(
     fan_mode: str,
 ) -> None:
     """Auto is offered only where the room has an auto mode."""
-    attributes = _attributes(hass, device_id)
+    attributes = climate_attributes(hass, device_id)
 
     assert (
         attributes[ClimateEntityCapabilityAttribute.FAN_MODES],
@@ -211,7 +211,7 @@ async def test_swing_modes(
     hass: HomeAssistant, device_id: str, swing_modes: list[str], swing_mode: str
 ) -> None:
     """Each model offers the flap positions it can take."""
-    attributes = _attributes(hass, device_id)
+    attributes = climate_attributes(hass, device_id)
 
     assert (
         attributes[ClimateEntityCapabilityAttribute.SWING_MODES],
@@ -225,7 +225,7 @@ async def test_swing_modes(
 @pytest.mark.usefixtures("init_integration")
 async def test_o2_offers_no_swing_modes(hass: HomeAssistant) -> None:
     """An O2 shows no flap, though it reports a flap code."""
-    attributes = _attributes(hass, BREEZER_O2)
+    attributes = climate_attributes(hass, BREEZER_O2)
 
     assert (
         ClimateEntityCapabilityAttribute.SWING_MODES in attributes,
@@ -240,7 +240,7 @@ async def test_o2_offers_no_swing_modes(hass: HomeAssistant) -> None:
 async def test_o2_refuses_swing_mode(hass: HomeAssistant, cloud: FakeTionCloud) -> None:
     """Setting the flap of an O2 is refused and sends nothing."""
     with pytest.raises(ServiceValidationError):
-        await _call(
+        await call_climate(
             hass,
             ClimateService.SET_SWING_MODE,
             BREEZER_O2,
@@ -258,7 +258,7 @@ async def test_o2_refuses_swing_mode(hass: HomeAssistant, cloud: FakeTionCloud) 
             ClimateService.TURN_ON,
             BREEZER_3S,
             {},
-            [_command(BREEZER_3S, (70, DPKind.BOOL, True))],
+            [command_call(BREEZER_3S, (70, DPKind.BOOL, True))],
             id="turn_on",
         ),
         pytest.param(
@@ -290,7 +290,7 @@ async def test_o2_refuses_swing_mode(hass: HomeAssistant, cloud: FakeTionCloud) 
             ClimateService.SET_HVAC_MODE,
             BREEZER_4S,
             {ClimateServiceArgument.HVAC_MODE: HVACMode.FAN_ONLY},
-            [_command(BREEZER_4S, (70, DPKind.BOOL, True), (84, DPKind.INT, 1))],
+            [command_call(BREEZER_4S, (70, DPKind.BOOL, True), (84, DPKind.INT, 1))],
             id="fan_only_forbids_heating",
         ),
         pytest.param(
@@ -298,7 +298,11 @@ async def test_o2_refuses_swing_mode(hass: HomeAssistant, cloud: FakeTionCloud) 
             ClimateService.SET_HVAC_MODE,
             BREEZER_3S,
             {ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
-            [_command(BREEZER_3S, (70, DPKind.BOOL, True), (72, DPKind.BOOL, True))],
+            [
+                command_call(
+                    BREEZER_3S, (70, DPKind.BOOL, True), (72, DPKind.BOOL, True)
+                )
+            ],
             id="heat",
         ),
         pytest.param(
@@ -306,7 +310,7 @@ async def test_o2_refuses_swing_mode(hass: HomeAssistant, cloud: FakeTionCloud) 
             ClimateService.SET_HVAC_MODE,
             BREEZER_O2,
             {ClimateServiceArgument.HVAC_MODE: HVACMode.FAN_ONLY},
-            [_command(BREEZER_O2, (70, DPKind.BOOL, True))],
+            [command_call(BREEZER_O2, (70, DPKind.BOOL, True))],
             id="fan_only_without_heater",
         ),
         pytest.param(
@@ -314,7 +318,7 @@ async def test_o2_refuses_swing_mode(hass: HomeAssistant, cloud: FakeTionCloud) 
             ClimateService.SET_TEMPERATURE,
             BREEZER_4S,
             {ATTR_TEMPERATURE: 20},
-            [_command(BREEZER_4S, (130, DPKind.INT, 200))],
+            [command_call(BREEZER_4S, (130, DPKind.INT, 200))],
             id="temperature",
         ),
         pytest.param(
@@ -323,8 +327,10 @@ async def test_o2_refuses_swing_mode(hass: HomeAssistant, cloud: FakeTionCloud) 
             BREEZER_3S,
             {ATTR_TEMPERATURE: 22, ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
             [
-                _command(BREEZER_3S, (70, DPKind.BOOL, True), (72, DPKind.BOOL, True)),
-                _command(BREEZER_3S, (130, DPKind.INT, 220)),
+                command_call(
+                    BREEZER_3S, (70, DPKind.BOOL, True), (72, DPKind.BOOL, True)
+                ),
+                command_call(BREEZER_3S, (130, DPKind.INT, 220)),
             ],
             id="temperature_with_mode",
         ),
@@ -333,7 +339,7 @@ async def test_o2_refuses_swing_mode(hass: HomeAssistant, cloud: FakeTionCloud) 
             ClimateService.SET_FAN_MODE,
             BREEZER_4S,
             {ClimateServiceArgument.FAN_MODE: "2"},
-            [_command(BREEZER_4S, (140, DPKind.INT, 2))],
+            [command_call(BREEZER_4S, (140, DPKind.INT, 2))],
             id="speed",
         ),
         pytest.param(
@@ -343,7 +349,7 @@ async def test_o2_refuses_swing_mode(hass: HomeAssistant, cloud: FakeTionCloud) 
             {ClimateServiceArgument.FAN_MODE: "2"},
             [
                 LEAVE_ROOM_AUTO,
-                _command(BREEZER_4S, (70, DPKind.BOOL, True), (140, DPKind.INT, 2)),
+                command_call(BREEZER_4S, (70, DPKind.BOOL, True), (140, DPKind.INT, 2)),
             ],
             id="speed_leaves_room_auto",
         ),
@@ -360,7 +366,7 @@ async def test_o2_refuses_swing_mode(hass: HomeAssistant, cloud: FakeTionCloud) 
             ClimateService.SET_SWING_MODE,
             BREEZER_4S,
             {ClimateServiceArgument.SWING_MODE: "inside"},
-            [_command(BREEZER_4S, (195, DPKind.INT, 1))],
+            [command_call(BREEZER_4S, (195, DPKind.INT, 1))],
             id="swing",
         ),
         pytest.param(
@@ -368,7 +374,7 @@ async def test_o2_refuses_swing_mode(hass: HomeAssistant, cloud: FakeTionCloud) 
             ClimateService.SET_SWING_MODE,
             BREEZER_3S,
             {ClimateServiceArgument.SWING_MODE: "outside"},
-            [_command(BREEZER_3S, (195, DPKind.INT, 2))],
+            [command_call(BREEZER_3S, (195, DPKind.INT, 2))],
             id="3s_swing",
         ),
     ],
@@ -384,7 +390,7 @@ async def test_commands(
     calls: list[tuple[str, Any]],
 ) -> None:
     """Each action sends its commands, leaving the room's auto mode first."""
-    await _call(hass, service, device_id, **data)
+    await call_climate(hass, service, device_id, **data)
 
     assert cloud.calls == calls
 
@@ -393,7 +399,7 @@ async def test_commands(
 async def test_4s_cannot_mix_air(hass: HomeAssistant, cloud: FakeTionCloud) -> None:
     """The 4S does not offer mixed air, so Home Assistant refuses it."""
     with pytest.raises(ServiceValidationError):
-        await _call(
+        await call_climate(
             hass,
             ClimateService.SET_SWING_MODE,
             BREEZER_4S,
@@ -419,4 +425,4 @@ async def test_4s_cannot_mix_air(hass: HomeAssistant, cloud: FakeTionCloud) -> N
 @pytest.mark.usefixtures("init_integration")
 async def test_running_breezer_that_reports_speed_0(hass: HomeAssistant) -> None:
     """A 4S reports it for a moment after it is turned on, then goes to 1."""
-    assert _shown(hass) == ("heat", "heating", "1", 0)
+    assert shown_climate(hass) == ("heat", "heating", "1", 0)
