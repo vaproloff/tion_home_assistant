@@ -482,7 +482,7 @@ async def test_turning_off_while_pid_turns_on(
 ) -> None:
     """The breezer still looks off, yet the command goes after PID's."""
     await _run_pid(hass, "400")
-    assert _regime(hass) == ("off", "local_pid", True)
+    assert _regime(hass) == ("fan_only", "local_pid", True)
     broker.answer_commands = False
     hass.states.async_set(PID_SENSOR, "1200")
     await _pid_interval_passes(hass)

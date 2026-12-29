@@ -116,6 +116,15 @@ class TionPidManager:
         """Return whether local PID drives the breezer now."""
         return (pid := self._pids.get(breezer_id)) is not None and pid.active
 
+    def can_step(self, breezer_id: str) -> bool:
+        """Return whether local PID drives the breezer and has a CO2 level."""
+        pid = self._pids.get(breezer_id)
+        return (
+            pid is not None
+            and pid.active
+            and self._sensor_value(pid.sensor) is not None
+        )
+
     def status(self, breezer_id: str) -> PidStatus:
         """Return what the breezer's local PID is doing."""
         pid = self._pids.get(breezer_id)
