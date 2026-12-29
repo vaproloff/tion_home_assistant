@@ -414,7 +414,7 @@ async def test_link_goes_when_the_station_leaves_the_account(
 async def test_devices_merged_by_a_shared_mac_are_not_linked(
     device_registry: dr.DeviceRegistry, config_entry: MockConfigEntry
 ) -> None:
-    """The registry merges a breezer and its station with one MAC; it still loads."""
+    """A breezer and its station merged by one MAC still load; a guard."""
     merged = _device(device_registry, config_entry, BREEZER_4S)
 
     assert config_entry.state is ConfigEntryState.LOADED
