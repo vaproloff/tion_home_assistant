@@ -942,6 +942,25 @@ async def test_options_breezer_choice_opens_its_menu(
     assert result["description_placeholders"]["breezer"] == "Breezer 3S"
 
 
+async def test_options_menu_shows_a_lost_breezer_by_its_id(
+    hass: HomeAssistant, init_integration: MockConfigEntry
+) -> None:
+    """A guard: a breezer the account lost while the flow is open shows its ID."""
+    form = await _options_flow(
+        hass,
+        init_integration,
+        _menu("configure_local_pid"),
+        {CONF_BREEZER_ID: SECOND_BREEZER_ID},
+        _menu("pid_settings"),
+    )
+    await hass.config_entries.async_unload(init_integration.entry_id)
+
+    result = await _submit(hass, form, _pid_form_input())
+
+    assert result["step_id"] == "local_pid_menu"
+    assert result["description_placeholders"]["breezer"] == SECOND_BREEZER_ID
+
+
 @pytest.mark.parametrize(
     ("options", "menu_options", "sensor"),
     [
