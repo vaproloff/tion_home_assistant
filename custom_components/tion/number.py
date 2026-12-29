@@ -15,10 +15,10 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .api import AutoControl, Breezer, Station
-from .const import DOMAIN, PID_NUMBER_KEYS
+from .const import DOMAIN, FALLBACK_SPEED_MAX, PID_NUMBER_KEYS
 from .coordinator import TionConfigEntry, TionCoordinator
 from .entity import TionEntity, TionRoomAutoEntity, device_views
-from .pid_manager import FALLBACK_SPEED_MAX, TionPidManager
+from .pid_manager import TionPidManager
 
 MIN_SPEED_KEY, MAX_SPEED_KEY, PID_TARGET_CO2_KEY = PID_NUMBER_KEYS
 

@@ -29,6 +29,9 @@ DEFAULT_PID_KD = 0.0
 DEFAULT_PID_INTERVAL = 60
 PID_INTERVAL_RANGE = (10, 600)
 DEFAULT_PID_MIN_SPEED = 1
+# Top speed when no breezer is known: a room without breezers, a breezer the
+# account no longer has.
+FALLBACK_SPEED_MAX = 6
 FAN_LOCAL_PID = "local_pid"
 # unique_id keys of a breezer's local PID numbers.
 PID_NUMBER_KEYS = ("min_speed_set", "max_speed_set", "external_target_co2")

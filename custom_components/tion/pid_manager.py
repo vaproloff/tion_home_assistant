@@ -32,6 +32,7 @@ from .const import (
     DEFAULT_PID_KP,
     DEFAULT_PID_MIN_SPEED,
     DEFAULT_TARGET_CO2,
+    FALLBACK_SPEED_MAX,
     MODEL_NAMES,
     PidStatus,
 )
@@ -39,9 +40,6 @@ from .coordinator import TionConfigEntry, TionCoordinator
 from .pid import PidCoefficients, PidController, PidOutput
 
 _LOGGER = logging.getLogger(__name__)
-
-# The fastest model's top speed, for a breezer or a room whose own is unknown.
-FALLBACK_SPEED_MAX = 6
 
 
 def breezer_speed_max(account: TionAccount, breezer_id: str) -> int:
