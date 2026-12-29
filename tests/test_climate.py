@@ -1674,6 +1674,44 @@ async def test_turning_off_during_a_change_that_fails(
 
 @pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])
 @pytest.mark.usefixtures("init_integration")
+async def test_unloading_during_a_change(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    config_entry: MockConfigEntry,
+    cloud: FakeTionCloud,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A change that fails after the unload does not restart PID; a guard."""
+    hass.states.async_set(PID_SENSOR, "1200")
+    await _take(hass, "pid")
+    pid = config_entry.runtime_data.pid
+    fail = asyncio.Event()
+    send = cloud.async_command
+
+    async def fail_late(command: DeviceCommand) -> None:
+        monkeypatch.setattr(cloud, "async_command", send)
+        await fail.wait()
+        raise TionConnectionError("lost")
+
+    monkeypatch.setattr(cloud, "async_command", fail_late)
+    change = asyncio.create_task(_fan_mode(hass, "4"))
+    await asyncio.sleep(0)
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    cloud.calls.clear()
+    # A PID that came back would have a new speed to send.
+    hass.states.async_set(PID_SENSOR, "860")
+
+    fail.set()
+    with pytest.raises(HomeAssistantError):
+        await change
+    await _pid_interval_passes(hass, freezer)
+
+    assert not pid.is_active(BREEZER_4S)
+    assert cloud.calls == []
+
+
+@pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])
+@pytest.mark.usefixtures("init_integration")
 async def test_fan_mode_does_not_flicker(hass: HomeAssistant) -> None:
     """Turning off and on writes no state in which PID is not picked."""
     hass.states.async_set(PID_SENSOR, "860")
@@ -1928,6 +1966,34 @@ async def test_restore_held_pid(
     assert _preset_mode(hass) == preset_mode
 
 
+@pytest.mark.parametrize("pick", ["pid", "eco"])
+@pytest.mark.parametrize(
+    ("account", "options"),
+    [pytest.param(_power_unknown(default_account()), PID_PRESETS, id="unknown")],
+)
+async def test_picking_held_pid_while_the_power_is_unknown(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    config_entry: MockConfigEntry,
+    cloud: FakeTionCloud,
+    auth: FakeAuth,
+    pick: str,
+) -> None:
+    """Picking held PID again does not start it before the power is known."""
+    hass.states.async_set(PID_SENSOR, "1200")
+    mock_restore_cache_with_extra_data(hass, [(State(CLIMATE_4S, "off"), HELD_PID)])
+    with patch("custom_components.tion.PLATFORMS", [Platform.CLIMATE]):
+        await setup_entry(hass, config_entry, cloud, auth)
+
+    await _take(hass, pick)
+    assert (_pid_state(hass), _preset_mode(hass)) == (HELD, PRESET_OF[pick])
+
+    cloud.push(set_values(cloud.account, BREEZER_4S, dps(PROFILE_4S, on_off=False)))
+    await _pid_interval_passes(hass, freezer)
+    assert (_pid_state(hass), _preset_mode(hass)) == (HELD, PRESET_OF[pick])
+    assert cloud.calls == []
+
+
 @pytest.mark.parametrize("options", [pytest.param(PID_PRESETS, id="presets")])
 async def test_restore_pid_preset_keeps_its_limits(
     hass: HomeAssistant,
@@ -2148,7 +2214,10 @@ async def test_regime_survives_a_reload(
     steps: list[str],
     pid: tuple[str, bool, str],
 ) -> None:
-    """Saving options reloads the entry; PID and the preset carry over."""
+    """Saving options reloads the entry; PID and the preset carry over.
+
+    The running case is a guard.
+    """
     hass.states.async_set(PID_SENSOR, "1200")
     with patch("custom_components.tion.PLATFORMS", [Platform.CLIMATE]):
         await setup_entry(hass, config_entry, cloud, auth)

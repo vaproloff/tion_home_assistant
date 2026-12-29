@@ -419,9 +419,10 @@ class TionClimate(TionEntity[Breezer], ClimateEntity, RestoreEntity):
     async def _async_pick_pid(self, preset_limits: tuple[int, int] | None) -> None:
         # Picking PID does not turn on a breezer that is off: a scene that says "off"
         # picks PID too. Under the room's auto mode the cloud may have turned it off.
+        # While the power is unknown, held PID may belong to a breezer that is off.
         breezer = self.device_view
         waits = (
-            breezer.is_on is False
+            (breezer.is_on is False or (breezer.is_on is None and self._pid_held))
             and not self._room_auto_enabled
             and not self._pid.is_active(breezer.id)
         )
