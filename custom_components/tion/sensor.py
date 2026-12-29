@@ -25,6 +25,8 @@ from .api import Breezer, Station
 from .coordinator import TionConfigEntry, TionCoordinator
 from .entity import TionEntity, device_views
 
+PARALLEL_UPDATES = 0
+
 SECONDS_PER_DAY = 86_400
 
 

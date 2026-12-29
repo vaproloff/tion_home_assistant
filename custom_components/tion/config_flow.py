@@ -1,4 +1,4 @@
-"""Adds config flow (UI flow) for Tion component."""
+"""Config and options flows of the Tion integration."""
 
 from collections.abc import Awaitable, Callable, Mapping
 import hashlib
@@ -9,6 +9,15 @@ from typing import TYPE_CHECKING, Any
 import probatio
 from propcache.api import cached_property
 
+from homeassistant.components.climate import (
+    PRESET_ACTIVITY,
+    PRESET_AWAY,
+    PRESET_BOOST,
+    PRESET_COMFORT,
+    PRESET_ECO,
+    PRESET_HOME,
+    PRESET_SLEEP,
+)
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import (
     SOURCE_REAUTH,
@@ -46,11 +55,9 @@ from .captcha_view import (
     parse_captcha_base_url,
 )
 from .const import (
-    CONF_CAPTCHA_BASE_URL,
     CONF_CAPTCHA_TOKEN,
     CONF_CO2_SENSOR_ENTITY_ID,
     CONF_DEVICE_KEY,
-    CONF_DEVICE_KEY_ID,
     CONF_PID_BASE_OUTPUT,
     CONF_PID_BREEZERS,
     CONF_PID_ENABLED,
@@ -72,12 +79,9 @@ from .const import (
     DEFAULT_PID_KI,
     DEFAULT_PID_KP,
     DEFAULT_PID_MIN_SPEED,
-    DOCS_CAPTCHA_URL,
     DOMAIN,
-    PID_INTERVAL_RANGE,
     REAUTH_DATA_STALE,
     REAUTH_STEP_STALE,
-    SUPPORTED_PRESETS,
     TionPresetType,
 )
 from .coordinator import TionConfigEntry
@@ -97,6 +101,20 @@ _LOGGER = logging.getLogger(__name__)
 
 CONF_BREEZER_ID = "breezer_id"
 CONF_PRESET_NAME = "preset_name"
+CONF_CAPTCHA_BASE_URL = "captcha_base_url"
+CONF_DEVICE_KEY_ID = "device_key_id"
+
+DOCS_CAPTCHA_URL = "https://github.com/vaproloff/tion_home_assistant/blob/master/docs/captcha-localhost.md"
+PID_INTERVAL_RANGE = (10, 600)
+SUPPORTED_PRESETS: tuple[str, ...] = (
+    PRESET_ECO,
+    PRESET_AWAY,
+    PRESET_BOOST,
+    PRESET_COMFORT,
+    PRESET_SLEEP,
+    PRESET_ACTIVITY,
+    PRESET_HOME,
+)
 
 # PID settings the number entities edit while the options flow may be open.
 PID_ENTITY_SETTINGS = (CONF_PID_MIN_SPEED, CONF_PID_MAX_SPEED, CONF_PID_TARGET_CO2)

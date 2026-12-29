@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import AsyncIterator, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Literal, Self
 
 from homeassistant.components.climate import (
@@ -21,7 +22,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
 from .api import Breezer, Device, Flap
-from .const import CONF_PRESETS, FAN_LOCAL_PID, SwingMode
+from .const import CONF_PRESETS
 from .coordinator import TionConfigEntry, TionCoordinator
 from .entity import TionEntity, device_views
 from .pid_manager import TionPidManager
@@ -37,6 +38,19 @@ from .presets import (
     baseline_to_storage,
     visible_presets,
 )
+
+PARALLEL_UPDATES = 0
+
+FAN_LOCAL_PID = "local_pid"
+
+
+class SwingMode(StrEnum):
+    """Supported swing modes."""
+
+    SWING_INSIDE = "inside"
+    SWING_OUTSIDE = "outside"
+    SWING_MIXED = "mixed"
+
 
 SWING_MODES = {
     Flap.OUTSIDE: SwingMode.SWING_OUTSIDE,

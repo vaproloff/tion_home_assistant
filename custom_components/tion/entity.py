@@ -30,6 +30,11 @@ def device_views(coordinator: TionCoordinator) -> Iterator[Breezer | Station]:
             yield device_view
 
 
+def unique_id(device_id: str, key: str | None) -> str:
+    """Return the unique_id of a device's entity; key None is its main entity."""
+    return f"{device_id}_{key}" if key is not None else device_id
+
+
 class TionEntity[ViewT: Breezer | Station](CoordinatorEntity[TionCoordinator]):
     """An entity of one device of the account."""
 
@@ -41,9 +46,7 @@ class TionEntity[ViewT: Breezer | Station](CoordinatorEntity[TionCoordinator]):
         """Bind the entity to a device; key None makes the device's main entity."""
         super().__init__(coordinator)
         self._view: ViewT = device_view
-        self._attr_unique_id = (
-            f"{device_view.id}_{key}" if key is not None else device_view.id
-        )
+        self._attr_unique_id = unique_id(device_view.id, key)
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, device_view.id)})
 
     @property

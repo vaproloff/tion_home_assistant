@@ -23,13 +23,13 @@ from custom_components.tion.api.views import BREEZER_PRODUCTS, STATION_PRODUCTS
 from custom_components.tion.const import (
     CONF_DEVICE_KEY,
     CONF_PID_ENABLED,
-    DATA_START_FAILURES,
     DOMAIN,
     MODEL_NAMES,
     PID_NUMBER_KEYS,
     REAUTH_STEP_STALE,
 )
 from custom_components.tion.coordinator import TionCoordinator
+from custom_components.tion.reauth import DATA_START_FAILURES
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant

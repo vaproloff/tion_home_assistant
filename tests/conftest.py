@@ -10,8 +10,9 @@ from pytest_homeassistant.common import (
     mock_restore_cache_with_extra_data,
 )
 
+from custom_components.tion import PLATFORMS
 from custom_components.tion.api import TionAccount, TionDeviceKey
-from custom_components.tion.const import DOMAIN, PLATFORMS
+from custom_components.tion.const import DOMAIN
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, State
 

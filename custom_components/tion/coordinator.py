@@ -1,7 +1,7 @@
 """The Tion account snapshot, pushed by TionCloud and re-read periodically."""
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 import logging
 from typing import TYPE_CHECKING
 
@@ -18,13 +18,18 @@ from .api import (
     TionCloud,
     TionConnectionError,
 )
-from .const import DISCONNECT_GRACE, DOMAIN, REFRESH_INTERVAL
+from .const import DOMAIN
 from .reauth import async_abort_reauth_flows, async_open_reauth
 
 if TYPE_CHECKING:
     from .pid_manager import TionPidManager
 
 _LOGGER = logging.getLogger(__name__)
+
+# v4 pushes no online/offline events: only re-reading the structure shows them.
+REFRESH_INTERVAL = timedelta(seconds=60)
+# Seconds entities stay available after the live channel drops.
+DISCONNECT_GRACE = 60
 
 
 @dataclass(slots=True)

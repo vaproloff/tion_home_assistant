@@ -18,15 +18,9 @@ from .api import (
     TionTokens,
     view,
 )
-from .const import (
-    CONF_DEVICE_KEY,
-    DOMAIN,
-    MANUFACTURER,
-    MODEL_NAMES,
-    PID_NUMBER_KEYS,
-    PLATFORMS,
-)
+from .const import CONF_DEVICE_KEY, DOMAIN, MODEL_NAMES, PID_NUMBER_KEYS
 from .coordinator import TionConfigEntry, TionCoordinator, TionRuntimeData
+from .entity import unique_id
 from .migration import async_delete_migration_issue, async_migrate_old_setup
 from .pid_manager import TionPidManager
 from .reauth import (
@@ -38,6 +32,16 @@ from .reauth import (
 from .session import async_create_cloud
 
 _LOGGER = logging.getLogger(__name__)
+
+MANUFACTURER = "Tion"
+PLATFORMS = [
+    Platform.BINARY_SENSOR,
+    Platform.BUTTON,
+    Platform.CLIMATE,
+    Platform.NUMBER,
+    Platform.SENSOR,
+    Platform.SWITCH,
+]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: TionConfigEntry) -> bool:
@@ -135,7 +139,7 @@ def _remove_stale_pid_numbers(
 ) -> None:
     """Remove the PID numbers of breezers that no longer have local PID set up."""
     stale = {
-        f"{device.id}_{key}"
+        unique_id(device.id, key)
         for device in entry.runtime_data.coordinator.data.devices()
         if isinstance(view(device), Breezer) and not pid.is_configured(device.id)
         for key in PID_NUMBER_KEYS

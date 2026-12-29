@@ -27,13 +27,18 @@ from custom_components.tion.api.auth import (
 from custom_components.tion.api.device_key import TionDeviceKey
 from custom_components.tion.api.exceptions import TionApiError, TionConnectionError
 from custom_components.tion.captcha_view import captcha_url
-from custom_components.tion.config_flow import CONF_BREEZER_ID, CONF_PRESET_NAME
-from custom_components.tion.const import (
+from custom_components.tion.config_flow import (
+    CONF_BREEZER_ID,
     CONF_CAPTCHA_BASE_URL,
+    CONF_DEVICE_KEY_ID,
+    CONF_PRESET_NAME,
+    DOCS_CAPTCHA_URL,
+    SUPPORTED_PRESETS,
+)
+from custom_components.tion.const import (
     CONF_CAPTCHA_TOKEN,
     CONF_CO2_SENSOR_ENTITY_ID,
     CONF_DEVICE_KEY,
-    CONF_DEVICE_KEY_ID,
     CONF_PID_BASE_OUTPUT,
     CONF_PID_BREEZERS,
     CONF_PID_ENABLED,
@@ -49,14 +54,12 @@ from custom_components.tion.const import (
     CONF_PRESET_SPEED,
     CONF_PRESET_TYPE,
     CONF_PRESETS,
-    DATA_START_FAILURES,
-    DOCS_CAPTCHA_URL,
     DOMAIN,
     REAUTH_DATA_STALE,
     REAUTH_STEP_STALE,
-    SUPPORTED_PRESETS,
     TionPresetType,
 )
+from custom_components.tion.reauth import DATA_START_FAILURES
 from homeassistant.components.climate import PRESET_BOOST, PRESET_ECO, PRESET_SLEEP
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState, ConfigFlowResult
 from homeassistant.const import (

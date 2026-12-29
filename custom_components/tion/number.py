@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from homeassistant.components.number import (
     NumberDeviceClass,
@@ -19,6 +20,8 @@ from .const import DOMAIN, FALLBACK_SPEED_MAX, PID_NUMBER_KEYS
 from .coordinator import TionConfigEntry, TionCoordinator
 from .entity import TionEntity, TionRoomAutoEntity, device_views
 from .pid_manager import TionPidManager
+
+PARALLEL_UPDATES = 0
 
 MIN_SPEED_KEY, MAX_SPEED_KEY, PID_TARGET_CO2_KEY = PID_NUMBER_KEYS
 
@@ -168,10 +171,11 @@ class TionAutoNumber(TionRoomAutoEntity[Station], NumberEntity):
         self.entity_description = description
 
     @property
-    def native_value(self) -> float | None:
+    def native_value(self) -> float:
         """Return the room's setting."""
-        if (auto := self.room_auto) is None:
-            return None
+        auto = self.room_auto
+        if TYPE_CHECKING:
+            assert auto is not None
         return self.entity_description.value_fn(auto)
 
     async def async_set_native_value(self, value: float) -> None:

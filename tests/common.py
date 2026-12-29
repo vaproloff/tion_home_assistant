@@ -11,10 +11,10 @@ from unittest.mock import AsyncMock, patch
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.tion.api import TionDeviceKey, TionTokens
+from custom_components.tion.config_flow import CONF_DEVICE_KEY_ID
 from custom_components.tion.const import (
     CONF_CO2_SENSOR_ENTITY_ID,
     CONF_DEVICE_KEY,
-    CONF_DEVICE_KEY_ID,
     CONF_PID_BASE_OUTPUT,
     CONF_PID_BREEZERS,
     CONF_PID_ENABLED,

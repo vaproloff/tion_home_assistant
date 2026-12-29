@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from enum import StrEnum
 from functools import partial
 import logging
 import math
@@ -30,16 +31,27 @@ from .const import (
     DEFAULT_PID_KI,
     DEFAULT_PID_KP,
     DEFAULT_PID_MIN_SPEED,
-    DEFAULT_TARGET_CO2,
     FALLBACK_SPEED_MAX,
     MODEL_NAMES,
-    PidStatus,
 )
 from .coordinator import TionConfigEntry, TionCoordinator
 from .options import PidOptions, breezer_pid, is_pid_set_up, with_entry
 from .pid import PidCoefficients, PidController, PidOutput
 
 _LOGGER = logging.getLogger(__name__)
+
+DEFAULT_TARGET_CO2 = 800
+
+
+class PidStatus(StrEnum):
+    """What the local PID of a breezer is doing."""
+
+    INACTIVE = "inactive"
+    RUNNING = "running"
+    PAUSED_DEVICE_UNAVAILABLE = "paused_device_unavailable"
+    PAUSED_INVALID_DEVICE_DATA = "paused_invalid_device_data"
+    PAUSED_SENSOR_UNAVAILABLE = "paused_sensor_unavailable"
+    SEND_FAILED = "send_failed"
 
 
 def breezer_speed_max(account: TionAccount, breezer_id: str) -> int:

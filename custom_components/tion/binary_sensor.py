@@ -12,6 +12,8 @@ from .api import Breezer
 from .coordinator import TionConfigEntry, TionCoordinator
 from .entity import TionEntity, device_views
 
+PARALLEL_UPDATES = 0
+
 
 async def async_setup_entry(
     hass: HomeAssistant,

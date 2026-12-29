@@ -3,9 +3,12 @@
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.util import dt as dt_util
+from homeassistant.util.hass_dict import HassKey
 
 from .api.auth import RENEW_STALE_AFTER
-from .const import DATA_START_FAILURES, DOMAIN, REAUTH_DATA_STALE, REAUTH_STEP_STALE
+from .const import DOMAIN, REAUTH_DATA_STALE, REAUTH_STEP_STALE
+
+DATA_START_FAILURES: HassKey[dict[str, float]] = HassKey(f"{DOMAIN}.start_failures")
 
 
 @callback
