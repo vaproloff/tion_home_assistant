@@ -5,8 +5,9 @@ from typing import Any
 
 import pytest
 
-from custom_components.tion.api import TionConnectionError
+from custom_components.tion.api import TionAccount, TionConnectionError
 from custom_components.tion.api.datapoints import DPKind, DPValue
+from custom_components.tion.const import CONF_PRESETS
 from homeassistant.components.climate import (
     ClimateEntityCapabilityAttribute,
     ClimateEntityFeature,
@@ -20,19 +21,21 @@ from homeassistant.exceptions import HomeAssistantError
 
 from ..api.payloads import PROFILE_4S  # noqa: TID251, TID252
 from ..common import PID_SENSOR, pid_options  # noqa: TID251, TID252
-from ..fake_cloud import BREEZER_4S, FakeTionCloud, default_account, dps, set_values  # noqa: TID251, TID252
+from ..fake_cloud import (  # noqa: TID251, TID252
+    BREEZER_4S,
+    FakeTionCloud,
+    default_account,
+    dps,
+    replace_device,
+    set_values,
+)
 from .common import (  # noqa: TID251
-    AT_1,
-    AT_3,
     AUTO_ON,
     CLIMATE_4S,
-    ECO_MAY_TURN_OFF,
     HELD,
     LEAVE_ROOM_AUTO,
     OFF,
     ON,
-    ON_AT_1,
-    ON_AT_3,
     PID_PRESETS,
     PID_PRESETS_MAY_TURN_OFF,
     PRESETS,
@@ -47,12 +50,35 @@ from .common import (  # noqa: TID251
     _preset,
     _preset_mode,
     _room_auto,
-    _seen,
     _shown,
-    _speed_unknown,
     _stopped_by_the_room_auto,
     _take,
 )
+
+ECO_MAY_TURN_OFF = {
+    CONF_PRESETS: {
+        BREEZER_4S: {"eco": {"type": "local_pid", "min_speed": 0, "max_speed": 2}}
+    }
+}
+AT_1 = _command(BREEZER_4S, (140, DPKind.INT, 1))
+AT_3 = _command(BREEZER_4S, (140, DPKind.INT, 3))
+ON_AT_1 = _command(BREEZER_4S, (70, DPKind.BOOL, True), (140, DPKind.INT, 1))
+ON_AT_3 = _command(BREEZER_4S, (70, DPKind.BOOL, True), (140, DPKind.INT, 3))
+
+
+def _seen(cloud: FakeTionCloud, device_id: str, values: Mapping[int, DPValue]) -> None:
+    cloud.push(set_values(cloud.account, device_id, values))
+
+
+def _speed_unknown(account: TionAccount) -> TionAccount:
+    device = account.device(BREEZER_4S)
+    assert device is not None
+    (speed,) = dps(PROFILE_4S, fan_speed_level=1)
+    return replace_device(
+        account,
+        BREEZER_4S,
+        dps={code: value for code, value in device.dps.items() if code != speed},
+    )
 
 
 @pytest.mark.parametrize("options", [pytest.param(PID_PRESETS, id="presets")])

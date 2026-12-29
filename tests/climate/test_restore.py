@@ -29,20 +29,13 @@ from ..fake_cloud import (  # noqa: TID251, TID252
     set_values,
 )
 from .common import (  # noqa: TID251
-    AT_SPEED_1,
-    AT_SPEED_3_ON,
     AUTO_ON,
     CLIMATE_4S,
     HELD,
-    HELD_ECO,
     HELD_PID,
     PID_PRESETS,
     PRESETS,
     RUNNING,
-    STORED_ECO_OVER_SPEED,
-    STORED_HELD_PID,
-    STORED_RUNNING_PID,
-    STORED_SLEEP_OVER_PID,
     THREE,
     _attributes,
     _command,
@@ -54,6 +47,37 @@ from .common import (  # noqa: TID251
     _room_auto,
     _take,
 )
+
+AT_SPEED_1 = set_values(
+    default_account(), BREEZER_4S, dps(PROFILE_4S, fan_speed_level=1)
+)
+AT_SPEED_3_ON = {"type": "manual", "speed": 3, "is_on": True}
+HELD_ECO = {**HELD_PID, "preset_mode": "eco", "preset_baseline": AT_SPEED_3_ON}
+# Restore data as 2026.12.1 stores it.
+STORED_HELD_PID = {
+    "pid_active": False,
+    "held": "local_pid",
+    "preset_mode": "none",
+    "preset_baseline": None,
+}
+STORED_ECO_OVER_SPEED = {
+    "pid_active": True,
+    "held": None,
+    "preset_mode": "eco",
+    "preset_baseline": {"type": "manual", "speed": 3},
+}
+STORED_SLEEP_OVER_PID = {
+    "pid_active": False,
+    "held": None,
+    "preset_mode": "sleep",
+    "preset_baseline": {"type": "local_pid"},
+}
+STORED_RUNNING_PID = {
+    "pid_active": True,
+    "held": None,
+    "preset_mode": "none",
+    "preset_baseline": None,
+}
 
 
 @pytest.mark.parametrize(

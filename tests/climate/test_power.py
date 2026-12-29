@@ -3,11 +3,16 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractContextManager, nullcontext as does_not_raise
+from datetime import timedelta
 from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_capture_events
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_capture_events,
+    async_fire_time_changed,
+)
 
 from custom_components.tion.api import TionConnectionError
 from custom_components.tion.api.datapoints import DPKind
@@ -47,41 +52,87 @@ from .common import (  # noqa: TID251
     AUTO_ON,
     CLIMATE_4S,
     ENTER_ROOM_AUTO,
-    FOUR,
     HELD,
     HELD_PID,
     LEAVE_ROOM_AUTO,
     OFF,
     ON,
-    PID_MAY_TURN_OFF,
     PID_PRESETS,
     PID_PRESETS_MAY_TURN_OFF,
-    PRESET_OF,
-    ROOM_AUTO_WAITS,
     RUNNING,
     THREE,
-    TWO_IN_A_ROOM,
     _attributes,
     _call,
     _command,
     _fan_mode,
-    _heat_in_ha,
-    _hvac_mode_off,
     _off,
-    _on_in_ha,
-    _pid_interval_passes,
     _pid_state,
     _power_unknown,
     _preset_mode,
     _restored,
     _room_auto,
-    _room_auto_on,
     _shown,
     _stopped_by_the_room_auto,
     _take,
-    _temperature_and_mode,
-    _toggle,
 )
+
+TWO_IN_A_ROOM = replace_device(AUTO_ON, BREEZER_3S, room_id=BEDROOM_ID)
+PID_MAY_TURN_OFF = pytest.mark.parametrize(
+    "options", [pytest.param(pid_options(pid_min_speed=0), id="may_turn_off")]
+)
+FOUR = ("4", False, "inactive")
+ROOM_AUTO_WAITS = ("auto", False, "inactive")
+PRESET_OF = {"pid": "none", "eco": "eco"}
+
+
+def _room_auto_on(cloud: FakeTionCloud) -> bool:
+    room = cloud.account.room(BEDROOM_ID)
+    assert room is not None and room.auto is not None
+    return room.auto.enabled
+
+
+async def _on_in_ha(hass: HomeAssistant) -> None:
+    await _call(hass, ClimateService.TURN_ON, BREEZER_4S)
+
+
+async def _heat_in_ha(hass: HomeAssistant) -> None:
+    await _call(
+        hass,
+        ClimateService.SET_HVAC_MODE,
+        BREEZER_4S,
+        **{ClimateServiceArgument.HVAC_MODE: HVACMode.HEAT},
+    )
+
+
+async def _hvac_mode_off(hass: HomeAssistant) -> None:
+    await _call(
+        hass,
+        ClimateService.SET_HVAC_MODE,
+        BREEZER_4S,
+        **{ClimateServiceArgument.HVAC_MODE: HVACMode.OFF},
+    )
+
+
+async def _toggle(hass: HomeAssistant) -> None:
+    await _call(hass, ClimateService.TOGGLE, BREEZER_4S)
+
+
+async def _temperature_and_mode(hass: HomeAssistant, hvac_mode: HVACMode) -> None:
+    await _call(
+        hass,
+        ClimateService.SET_TEMPERATURE,
+        BREEZER_4S,
+        **{ATTR_TEMPERATURE: 20, ClimateServiceArgument.HVAC_MODE: hvac_mode},
+    )
+    await hass.async_block_till_done()
+
+
+async def _pid_interval_passes(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    freezer.tick(timedelta(seconds=30))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
 
 
 @pytest.mark.parametrize("account", [pytest.param(AUTO_ON, id="room_auto_on")])
