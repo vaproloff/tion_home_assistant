@@ -1845,23 +1845,42 @@ async def test_restore(
 
 
 @pytest.mark.parametrize(
-    ("restore_data", "stored"),
+    ("account", "restore_data", "pid", "preset_mode", "stored"),
     [
-        pytest.param(_restored("off", STORED_HELD_PID), STORED_HELD_PID, id="held_pid"),
         pytest.param(
+            _off(default_account()),
+            _restored("off", STORED_HELD_PID),
+            HELD,
+            "none",
+            STORED_HELD_PID,
+            id="held_pid",
+        ),
+        pytest.param(
+            default_account(),
             _restored("heat", STORED_ECO_OVER_SPEED),
+            RUNNING,
+            "eco",
             STORED_ECO_OVER_SPEED,
             id="eco_over_speed",
         ),
         pytest.param(
+            AT_SPEED_1,
             _restored("heat", STORED_SLEEP_OVER_PID),
+            ("1", False, "inactive"),
+            "sleep",
             STORED_SLEEP_OVER_PID,
             id="sleep_over_pid",
         ),
         pytest.param(
-            _restored("heat", STORED_RUNNING_PID), STORED_RUNNING_PID, id="running_pid"
+            default_account(),
+            _restored("heat", STORED_RUNNING_PID),
+            RUNNING,
+            "none",
+            STORED_RUNNING_PID,
+            id="running_pid",
         ),
         pytest.param(
+            default_account(),
             _restored(
                 "heat",
                 {
@@ -1870,21 +1889,31 @@ async def test_restore(
                     "preset_baseline": {"type": "manual", "speed": 3, "is_on": True},
                 },
             ),
+            RUNNING,
+            "eco",
             STORED_ECO_OVER_SPEED,
             id="stored_by_2026_11_0",
         ),
     ],
 )
-@pytest.mark.parametrize("options", [pytest.param(PID_PRESETS, id="presets")])
+@pytest.mark.parametrize(
+    ("options", "co2"), [pytest.param(PID_PRESETS, "1200", id="presets")]
+)
 @pytest.mark.usefixtures("init_integration")
 async def test_restore_data_is_stored_as_before(
-    hass: HomeAssistant, config_entry: MockConfigEntry, stored: dict[str, Any]
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    pid: tuple[str, bool, str],
+    preset_mode: str,
+    stored: dict[str, Any],
 ) -> None:
     """The climate stores its regime and preset as 2026.12.1 stored them; a guard.
 
     running_pid also pins that core stores the data before
     async_will_remove_from_hass.
     """
+    assert (_pid_state(hass), _preset_mode(hass)) == (pid, preset_mode)
+
     assert await hass.config_entries.async_unload(config_entry.entry_id)
 
     last = restore_state.async_get(hass).async_get_stored_state(CLIMATE_4S)
