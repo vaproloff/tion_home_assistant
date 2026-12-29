@@ -1067,6 +1067,47 @@ async def test_options_pid_form_requires_sensor_when_enabled(
 
 
 @pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        pytest.param(CONF_PID_KP, "inf", id="kp_inf"),
+        pytest.param(CONF_PID_KI, "nan", id="ki_nan"),
+        pytest.param(CONF_PID_KD, "inf", id="kd_inf"),
+        pytest.param(CONF_PID_BASE_OUTPUT, "nan", id="base_output_nan"),
+    ],
+)
+async def test_options_pid_form_refuses_non_finite_coefficients(
+    hass: HomeAssistant, init_integration: MockConfigEntry, field: str, value: str
+) -> None:
+    """A PID coefficient must be finite; the selector lets inf and nan through."""
+    result = await _options_flow(
+        hass,
+        init_integration,
+        *TO_LOCAL_PID,
+        _menu("pid_settings"),
+        _pid_form_input() | {field: value},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {field: "not_finite"}
+
+
+async def test_options_pid_form_accepts_large_coefficients(
+    hass: HomeAssistant, init_integration: MockConfigEntry
+) -> None:
+    """A guard: the coefficients have no upper bound a stored value could exceed."""
+    await _options_flow(
+        hass,
+        init_integration,
+        *TO_LOCAL_PID,
+        _menu("pid_settings"),
+        _pid_form_input() | {CONF_PID_KP: 1e300},
+        *SAVE,
+    )
+
+    assert init_integration.options[CONF_PID_BREEZERS][BREEZER_ID][CONF_PID_KP] == 1e300
+
+
+@pytest.mark.parametrize(
     ("options", "menu_options", "count"),
     [
         pytest.param({}, ["preset_add", "init"], "0", id="none"),

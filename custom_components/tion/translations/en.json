@@ -192,7 +192,8 @@
     },
     "error": {
       "required": "Required",
-      "min_above_max": "Minimum speed must not be greater than maximum speed"
+      "min_above_max": "Minimum speed must not be greater than maximum speed",
+      "not_finite": "Enter a finite number"
     },
     "abort": {
       "no_breezers": "The account has no breezers, or the integration is not loaded yet"

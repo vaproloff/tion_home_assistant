@@ -3,6 +3,7 @@
 from collections.abc import Awaitable, Callable, Mapping
 import hashlib
 import logging
+import math
 from typing import TYPE_CHECKING, Any
 
 import probatio
@@ -99,6 +100,8 @@ CONF_PRESET_NAME = "preset_name"
 
 # PID settings the number entities edit while the options flow may be open.
 PID_ENTITY_SETTINGS = (CONF_PID_MIN_SPEED, CONF_PID_MAX_SPEED, CONF_PID_TARGET_CO2)
+# NumberSelector lets inf and nan through; a PID step cannot use them.
+PID_COEFFICIENTS = (CONF_PID_BASE_OUTPUT, CONF_PID_KP, CONF_PID_KI, CONF_PID_KD)
 
 STEP_USER_SCHEMA = probatio.Schema(
     {
@@ -524,7 +527,12 @@ class TionOptionsFlow(OptionsFlowWithReload):
             co2_sensor_entity_id = user_input.get(CONF_CO2_SENSOR_ENTITY_ID)
             if user_input[CONF_PID_ENABLED] and not co2_sensor_entity_id:
                 errors[CONF_CO2_SENSOR_ENTITY_ID] = "required"
-            else:
+            errors |= {
+                key: "not_finite"
+                for key in PID_COEFFICIENTS
+                if not math.isfinite(user_input[key])
+            }
+            if not errors:
                 pid: PidOptions = {
                     **self._chosen_pid,
                     CONF_PID_ENABLED: user_input[CONF_PID_ENABLED],
