@@ -454,7 +454,8 @@ class TionClimate(TionEntity[Breezer], ClimateEntity, RestoreEntity):
     @callback
     def _start_pid(self) -> None:
         self._held = None
-        self._pid.start(self.device_view.id)
+        if not self._room_auto_enabled:
+            self._pid.start(self.device_view.id)
 
     @contextmanager
     def _without_pid(self) -> Iterator[None]:
@@ -465,7 +466,7 @@ class TionClimate(TionEntity[Breezer], ClimateEntity, RestoreEntity):
         try:
             yield
         except BaseException:
-            if was_active:
+            if was_active and not self._room_auto_enabled:
                 self._pid.start(breezer_id)
             raise
         self._held = None
@@ -497,6 +498,9 @@ class TionClimate(TionEntity[Breezer], ClimateEntity, RestoreEntity):
 
     @callback
     def _handle_coordinator_update(self) -> None:
+        if self._room_auto_enabled:
+            # Even during a change: PID must not command a breezer the auto mode drives.
+            self._pid.stop(self.device_view.id)
         if self._regime_lock.locked():
             return
         self._yield_to_room_auto()

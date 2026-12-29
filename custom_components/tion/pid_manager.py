@@ -112,9 +112,6 @@ class TionPidManager:
             if is_pid_set_up(pid_options)
         }
         self._stopped = False
-        self._unsub_coordinator = coordinator.async_add_listener(
-            self._handle_coordinator_update
-        )
 
     def is_configured(self, breezer_id: str) -> bool:
         """Return whether local PID is set up for the breezer."""
@@ -141,11 +138,9 @@ class TionPidManager:
     @callback
     def start(self, breezer_id: str) -> None:
         """Let local PID drive the breezer; a running PID just steps now."""
-        if (pid := self._pids.get(breezer_id)) is None:
-            raise ValueError("Local PID is not set up for this breezer")
-        if self._stopped or self._room_auto_enabled(breezer_id):
-            # A change of the regime may end after the entry is unloaded, or after
-            # the room's auto mode took the breezer.
+        pid = self._pids[breezer_id]
+        if self._stopped:
+            # A change of the regime may end after the entry is unloaded.
             return
         if not pid.active:
             pid.active = True
@@ -246,18 +241,10 @@ class TionPidManager:
 
     @callback
     def async_stop(self) -> None:
-        """Stop every PID for good and stop following the coordinator."""
+        """Stop every PID for good."""
         self._stopped = True
-        self._unsub_coordinator()
         for breezer_id in self._pids:
             self.stop(breezer_id)
-
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        # The room's cloud auto mode drives every breezer of the room; PID yields.
-        for breezer_id, pid in self._pids.items():
-            if pid.active and self._room_auto_enabled(breezer_id):
-                self.stop(breezer_id)
 
     @callback
     def _scheduled_step(self, breezer_id: str, _now: datetime) -> None:
@@ -345,14 +332,6 @@ class TionPidManager:
         device = self._coordinator.data.device(breezer_id)
         device_view = view(device) if device is not None else None
         return device_view if isinstance(device_view, Breezer) else None
-
-    def _room_auto_enabled(self, breezer_id: str) -> bool:
-        account = self._coordinator.data
-        if (device := account.device(breezer_id)) is None:
-            return False
-        room = account.room_of(device)
-        auto = room.configured_auto if room is not None else None
-        return auto is not None and auto.enabled
 
     def _pid_options(self, breezer_id: str) -> Mapping[str, Any]:
         return self._entry.options.get(CONF_PID_BREEZERS, {}).get(breezer_id, {})

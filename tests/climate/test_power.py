@@ -930,6 +930,56 @@ async def test_room_auto_turned_on_in_the_app_during_a_change(
 
 @pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])
 @pytest.mark.usefixtures("init_integration")
+async def test_room_auto_stops_running_pid_during_a_change(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, cloud: FakeTionCloud
+) -> None:
+    """The room's auto mode stops local PID at once, even during a change; a guard."""
+    hass.states.async_set(PID_SENSOR, "860")
+    await take_steps(hass, "pid")
+    cloud.calls.clear()
+    cloud.hold = asyncio.Event()
+    heat = asyncio.create_task(_heat_in_ha(hass))
+    await asyncio.sleep(0)
+
+    push_room_auto(cloud, enabled=True)
+    # A PID still running would step to speed 6.
+    hass.states.async_set(PID_SENSOR, "1200")
+    freezer.tick(timedelta(seconds=30))
+    # Not async_block_till_done: it would wait for the held service call.
+    async_fire_time_changed(hass)
+    await asyncio.sleep(0)
+    assert cloud.calls == [command_call(BREEZER_4S, (84, DPKind.INT, 0))]
+
+    cloud.hold.set()
+    await heat
+    assert pid_state(hass) == ("auto", False, "inactive")
+
+
+@pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])
+@pytest.mark.usefixtures("init_integration")
+async def test_room_auto_turned_on_while_turning_on_held_pid(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, cloud: FakeTionCloud
+) -> None:
+    """PID picked while off does not start under the room's auto mode; a guard."""
+    hass.states.async_set(PID_SENSOR, "1200")
+    await take_steps(hass, "pid", "off")
+    cloud.calls.clear()
+    cloud.hold = asyncio.Event()
+    heat = asyncio.create_task(_heat_in_ha(hass))
+    await asyncio.sleep(0)
+
+    push_room_auto(cloud, enabled=True)
+    cloud.hold.set()
+    await heat
+    await _pid_interval_passes(hass, freezer)
+
+    assert pid_state(hass) == ("auto", False, "inactive")
+    # Only the turning on, with or without is_on.
+    assert [name for name, _ in cloud.calls] == ["command"]
+
+
+@pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])
+@pytest.mark.usefixtures("init_integration")
 async def test_turning_off_during_a_change_that_fails(
     hass: HomeAssistant, cloud: FakeTionCloud
 ) -> None:
