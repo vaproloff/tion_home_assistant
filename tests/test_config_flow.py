@@ -1092,18 +1092,64 @@ async def test_options_pid_form_requires_sensor_when_enabled(
         pytest.param(CONF_PID_KI, "nan", id="ki_nan"),
         pytest.param(CONF_PID_KD, "inf", id="kd_inf"),
         pytest.param(CONF_PID_BASE_OUTPUT, "nan", id="base_output_nan"),
+        pytest.param(CONF_PID_INTERVAL, "nan", id="interval_nan"),
     ],
 )
-async def test_options_pid_form_refuses_non_finite_coefficients(
+async def test_options_pid_form_refuses_non_finite_numbers(
     hass: HomeAssistant, init_integration: MockConfigEntry, field: str, value: str
 ) -> None:
-    """A PID coefficient must be finite; the selector lets inf and nan through."""
+    """A PID number must be finite; the selector lets inf and nan through."""
     result = await _options_flow(
         hass,
         init_integration,
         *TO_LOCAL_PID,
         _menu("pid_settings"),
         _pid_form_input() | {field: value},
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {field: "not_finite"}
+
+
+@pytest.mark.parametrize("options", [pytest.param(_pid_options(), id="pid")])
+@pytest.mark.parametrize(
+    ("preset_type", "speeds", "field"),
+    [
+        pytest.param(
+            TionPresetType.MANUAL.value,
+            {CONF_PRESET_SPEED: "nan"},
+            CONF_PRESET_SPEED,
+            id="speed",
+        ),
+        pytest.param(
+            TionPresetType.LOCAL_PID.value,
+            {CONF_PRESET_MIN_SPEED: "nan", CONF_PRESET_MAX_SPEED: 4},
+            CONF_PRESET_MIN_SPEED,
+            id="min_speed",
+        ),
+        pytest.param(
+            TionPresetType.LOCAL_PID.value,
+            {CONF_PRESET_MIN_SPEED: 1, CONF_PRESET_MAX_SPEED: "nan"},
+            CONF_PRESET_MAX_SPEED,
+            id="max_speed",
+        ),
+    ],
+)
+async def test_options_preset_form_refuses_non_finite_speeds(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    preset_type: str,
+    speeds: dict[str, Any],
+    field: str,
+) -> None:
+    """A preset speed must be finite; nan passes the slider's bounds."""
+    result = await _options_flow(
+        hass,
+        init_integration,
+        *TO_PRESETS,
+        _menu("preset_add"),
+        {CONF_PRESET_NAME: PRESET_ECO, CONF_PRESET_TYPE: preset_type},
+        speeds,
     )
 
     assert result["type"] is FlowResultType.FORM

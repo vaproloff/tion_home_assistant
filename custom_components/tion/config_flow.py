@@ -100,8 +100,6 @@ CONF_PRESET_NAME = "preset_name"
 
 # PID settings the number entities edit while the options flow may be open.
 PID_ENTITY_SETTINGS = (CONF_PID_MIN_SPEED, CONF_PID_MAX_SPEED, CONF_PID_TARGET_CO2)
-# NumberSelector lets inf and nan through; a PID step cannot use them.
-PID_COEFFICIENTS = (CONF_PID_BASE_OUTPUT, CONF_PID_KP, CONF_PID_KI, CONF_PID_KD)
 
 STEP_USER_SCHEMA = probatio.Schema(
     {
@@ -399,6 +397,18 @@ def _preset_name_schema(
     )
 
 
+def _non_finite_errors(user_input: Mapping[str, Any]) -> dict[str, str]:
+    """Return an error for each number of the input that is inf or nan.
+
+    NumberSelector returns a float; nan passes any bounds, inf those without a max.
+    """
+    return {
+        key: "not_finite"
+        for key, value in user_input.items()
+        if isinstance(value, float) and not math.isfinite(value)
+    }
+
+
 class TionOptionsFlow(OptionsFlowWithReload):
     """Tion options flow: local PID and speed presets per breezer."""
 
@@ -524,14 +534,10 @@ class TionOptionsFlow(OptionsFlowWithReload):
         errors: dict[str, str] = {}
 
         if user_input is not None:
+            errors = _non_finite_errors(user_input)
             co2_sensor_entity_id = user_input.get(CONF_CO2_SENSOR_ENTITY_ID)
             if user_input[CONF_PID_ENABLED] and not co2_sensor_entity_id:
                 errors[CONF_CO2_SENSOR_ENTITY_ID] = "required"
-            errors |= {
-                key: "not_finite"
-                for key in PID_COEFFICIENTS
-                if not math.isfinite(user_input[key])
-            }
             if not errors:
                 pid: PidOptions = {
                     **self._chosen_pid,
@@ -624,7 +630,7 @@ class TionOptionsFlow(OptionsFlowWithReload):
             assert name is not None
         errors: dict[str, str] = {}
 
-        if user_input is not None:
+        if user_input is not None and not (errors := _non_finite_errors(user_input)):
             if self._preset_type == TionPresetType.MANUAL:
                 self._store_preset(
                     name,
