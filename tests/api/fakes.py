@@ -1,4 +1,4 @@
-"""Fake gRPC, session and NATS for TionCloud, with simulated devices."""
+"""Fake gRPC and NATS for TionCloud, with simulated devices."""
 
 import asyncio
 from collections.abc import Callable
@@ -111,7 +111,8 @@ def cloud_structure(
 class FakeTransport:
     """gRPC calls answered from per-method queues (the last answer repeats).
 
-    `now` is the server clock; tests move it.
+    `now` is the server clock; tests move it. The default RenewAccess answer
+    expires at SERVER_TIME + ACCESS_TTL whatever `now` is.
     """
 
     def __init__(self) -> None:

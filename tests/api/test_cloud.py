@@ -809,11 +809,12 @@ async def test_reconnect_survives_unreachable_renewal(harness: Harness) -> None:
 async def test_reconnect_failure_notifies_when_auth_error_is_set(
     harness: Harness,
 ) -> None:
-    """With the channel down, the HA layer learns about auth_error from reconnect."""
+    """With the channel down, a failed reconnect notifies once auth_error is set."""
     await harness.cloud.async_start()
-    harness.hold.update({1.0, 2.0})
+    harness.hold.update({1.0, 2.0, 4.0})
     later = SERVER_TIME + RENEW_STALE_AFTER
     harness.transport.answers["RenewAccess"] = [
+        TionConnectionError("down"),
         TionConnectionError("down"),
         TionConnectionError("down"),
         token_response("access-2", later + ACCESS_TTL),
@@ -822,13 +823,21 @@ async def test_reconnect_failure_notifies_when_auth_error_is_set(
         await harness.auth.async_renew_access()
     harness.broker.last.drop(TionAuthError("User Authentication Expired"))
     await _eventually(lambda: 1.0 in harness.sleeps)
-    # The disconnect notification has fired; only the failed attempt can notify now.
-    harness.transport.now = later
+    # The disconnect notification has fired; only failed attempts can notify now.
+    harness.transport.now = later - 1
     before = harness.notifications
 
     harness.release()
-    await _eventually(lambda: harness.notifications > before)
+    await _eventually(lambda: 2.0 in harness.sleeps)
 
+    assert harness.notifications == before
+    assert harness.cloud.auth_error is None
+
+    harness.transport.now = later
+    harness.release()
+    await _eventually(lambda: 4.0 in harness.sleeps)
+
+    assert harness.notifications == before + 1
     assert isinstance(harness.cloud.auth_error, TionAuthStaleError)
     assert not harness.cloud.connected
 
