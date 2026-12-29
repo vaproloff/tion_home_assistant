@@ -2,18 +2,13 @@
 
 import asyncio
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 from custom_components.tion.api.auth import TionTokens
 from custom_components.tion.api.datapoints import DPKind, DPValue, decode_dp_value
 from custom_components.tion.api.device_key import TionDeviceKey
-from custom_components.tion.api.exceptions import (
-    TionAuthError,
-    TionConnectionError,
-    TionError,
-)
+from custom_components.tion.api.exceptions import TionConnectionError, TionError
 from custom_components.tion.api.protobuf import (
     ProtoMessage,
     encode_bytes,
@@ -22,19 +17,23 @@ from custom_components.tion.api.protobuf import (
 )
 
 from .payloads import (  # noqa: TID251
+    ACCESS_TTL,
     PROFILE_4S,
     PROFILE_BS310,
     PROFILE_CLEVER,
+    PROFILES_FILE,
+    REFRESH_TTL,
     auto_control,
     device,
     location,
     room,
     state_report,
     structure_response,
+    token_response,
     update_response,
 )
 
-PROFILES = (Path(__file__).parent / "fixtures" / "device_profiles.bin").read_bytes()
+PROFILES = PROFILES_FILE.read_bytes()
 SID = "LOC0000001"
 BREEZER = "BRZ0000001"
 STATION = "MAG0000001"
@@ -42,6 +41,12 @@ SERVER_TIME = 1_790_865_786.0
 SECOND_LOCATION_ID = UUID(int=9)
 SECOND_ROOM_ID = UUID(int=10)
 DEVICE_KEY = TionDeviceKey.generate()
+TOKENS = TionTokens(
+    access_token="access-1",
+    renew_session_token="renew-1",
+    access_expires_at=SERVER_TIME + ACCESS_TTL,
+    refresh_expires_at=SERVER_TIME + REFRESH_TTL,
+)
 MISSING_PROFILE = UUID("0199bbbb-0000-7000-8000-000000000002")
 
 
@@ -104,12 +109,16 @@ def cloud_structure(
 
 
 class FakeTransport:
-    """gRPC calls answered from per-method queues (the last answer repeats)."""
+    """gRPC calls answered from per-method queues (the last answer repeats).
+
+    `now` is the server clock; tests move it.
+    """
 
     def __init__(self) -> None:
-        """Answer profiles and structure."""
+        """Answer profiles, structure and token renewals."""
         self.session = object()
         self.ssl_context = object()
+        self.now = SERVER_TIME
         self.calls: list[tuple[str, str | None]] = []
         self.payloads: list[tuple[str, bytes]] = []
         self.location_ids: list[tuple[str, UUID | None]] = []
@@ -117,6 +126,7 @@ class FakeTransport:
             "GetDeviceProfiles": [PROFILES],
             "GetFullStructureLocations": [cloud_structure()],
             "SetAutoControlParams": [encode_varint(1, 1)],
+            "RenewAccess": [token_response("access-2", SERVER_TIME + ACCESS_TTL)],
         }
 
     async def async_call(
@@ -140,50 +150,12 @@ class FakeTransport:
         return answer
 
     def server_time(self) -> float:
-        """Return a fixed server clock."""
-        return SERVER_TIME
+        """Return the server clock."""
+        return self.now
 
     def methods(self) -> list[str]:
         """Return the called methods in order."""
         return [method for method, _ in self.calls]
-
-
-class FakeAuth:
-    """A session whose renewals hand out access-2, access-3, ..."""
-
-    def __init__(self) -> None:
-        """Start with access-1."""
-        self.token = "access-1"
-        self.renewals = 0
-        self.renew_failure: TionError | None = None
-        self.renew_error: TionAuthError | None = None
-        self.listeners: list[Callable[[TionTokens], None]] = []
-        self.device_key = DEVICE_KEY
-
-    def add_update_listener(
-        self, listener: Callable[[TionTokens], None]
-    ) -> Callable[[], None]:
-        """Call listener with new tokens after a renewal; returns unsubscribe."""
-        self.listeners.append(listener)
-        return lambda: self.listeners.remove(listener)
-
-    async def async_ensure_valid(self) -> str:
-        """Return the current token."""
-        return self.token
-
-    async def async_renew_access(self) -> TionTokens:
-        """Renew, unless told to fail."""
-        if self.renew_failure is not None:
-            if isinstance(self.renew_failure, TionAuthError):
-                self.renew_error = self.renew_failure
-            raise self.renew_failure
-        self.renewals += 1
-        self.renew_error = None
-        self.token = f"access-{self.renewals + 1}"
-        tokens = TionTokens(self.token, "renew", SERVER_TIME + 900, SERVER_TIME + 86400)
-        for listener in list(self.listeners):
-            listener(tokens)
-        return tokens
 
 
 def _matches(pattern: str, subject: str) -> bool:

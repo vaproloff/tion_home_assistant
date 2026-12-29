@@ -4,7 +4,6 @@ import asyncio
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from functools import cache
-from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -29,9 +28,8 @@ from .api.payloads import (  # noqa: TID251
     PROFILE_CLEVER,
     PROFILE_CO2,
     PROFILE_O2,
+    PROFILES_FILE,
 )
-
-PROFILES_FILE = Path(__file__).parent / "api" / "fixtures" / "device_profiles.bin"
 
 LOCATION_ID = UUID(int=1)
 BEDROOM_ID = UUID(int=0x101)

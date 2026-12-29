@@ -12,12 +12,17 @@ from aiohttp.test_utils import TestServer
 import pytest
 
 from custom_components.tion.api import cloud as cloud_module
-from custom_components.tion.api.auth import RENEW_RETRY_INTERVAL
+from custom_components.tion.api.auth import (
+    RENEW_RETRY_INTERVAL,
+    RENEW_STALE_AFTER,
+    TionAuth,
+)
 from custom_components.tion.api.cloud import TionCloud
 from custom_components.tion.api.datapoints import DPKind, DPValue, encode_update_request
 from custom_components.tion.api.exceptions import (
     TionApiError,
     TionAuthError,
+    TionAuthStaleError,
     TionCommandError,
     TionConnectionError,
     TionDeviceTimeoutError,
@@ -38,7 +43,7 @@ from .fakes import (  # noqa: TID251
     SERVER_TIME,
     SID,
     STATION,
-    FakeAuth,
+    TOKENS,
     FakeBroker,
     FakeNats,
     FakeTransport,
@@ -46,6 +51,7 @@ from .fakes import (  # noqa: TID251
     cloud_structure,
 )
 from .payloads import (  # noqa: TID251
+    ACCESS_TTL,
     LOCATION_ID,
     PROFILE_4S,
     PROFILE_BS310,
@@ -58,17 +64,23 @@ from .payloads import (  # noqa: TID251
     room,
     state_report,
     structure_response,
+    token_response,
     update_response,
 )
 
 
 class Harness:
-    """A TionCloud wired to fakes, with recorded sleeps and notifications."""
+    """A TionCloud on a real session and fakes; records sleeps and notifications."""
 
-    def __init__(self, create_task: TaskFactory | None) -> None:
-        """Build the fakes and the cloud."""
-        self.transport = FakeTransport()
-        self.auth = FakeAuth()
+    def __init__(
+        self,
+        transport: FakeTransport,
+        auth: TionAuth,
+        create_task: TaskFactory | None,
+    ) -> None:
+        """Build the broker and the cloud."""
+        self.transport = transport
+        self.auth = auth
         self.broker = FakeBroker()
         self.sleeps: list[float] = []
         self.hold: set[float] = set()
@@ -160,9 +172,11 @@ BROKEN_POLLS = [
 
 
 @pytest.fixture
-def harness(create_task: TaskFactory | None) -> Harness:
-    """A fresh harness, with a lazy or an eager task factory."""
-    return Harness(create_task)
+def harness(
+    transport: FakeTransport, auth: TionAuth, create_task: TaskFactory | None
+) -> Harness:
+    """A fresh harness on a real session, with a lazy or an eager task factory."""
+    return Harness(transport, auth, create_task)
 
 
 @pytest.fixture
@@ -782,7 +796,7 @@ async def test_reconnect_survives_unreachable_renewal(harness: Harness) -> None:
     """A token renewal that cannot reach the server is only a failed attempt."""
     await harness.cloud.async_start()
     harness.broker.connect_errors = [TionAuthError("Authorization Violation")]
-    harness.auth.renew_failure = TionConnectionError("offline")
+    harness.transport.answers["RenewAccess"] = [TionConnectionError("offline")]
 
     harness.broker.last.drop(TionConnectionError("gone"))
     await _eventually(lambda: harness.cloud.connected)
@@ -798,22 +812,26 @@ async def test_reconnect_failure_notifies_when_auth_error_is_set(
     """With the channel down, the HA layer learns about auth_error from reconnect."""
     await harness.cloud.async_start()
     harness.hold.update({1.0, 2.0})
-    harness.broker.connect_errors = [TionAuthError("Authorization Violation")]
-    harness.auth.renew_failure = TionConnectionError("down")
+    later = SERVER_TIME + RENEW_STALE_AFTER
+    harness.transport.answers["RenewAccess"] = [
+        TionConnectionError("down"),
+        TionConnectionError("down"),
+        token_response("access-2", later + ACCESS_TTL),
+    ]
+    with pytest.raises(TionConnectionError):
+        await harness.auth.async_renew_access()
     harness.broker.last.drop(TionAuthError("User Authentication Expired"))
     await _eventually(lambda: 1.0 in harness.sleeps)
     # The disconnect notification has fired; only the failed attempt can notify now.
-    harness.auth.renew_error = TionAuthError("RenewAccess has been failing since 0")
+    harness.transport.now = later
     before = harness.notifications
 
     harness.release()
     await _eventually(lambda: harness.notifications > before)
 
-    assert str(harness.cloud.auth_error) == "RenewAccess has been failing since 0"
+    assert isinstance(harness.cloud.auth_error, TionAuthStaleError)
     assert not harness.cloud.connected
 
-    harness.auth.renew_failure = None
-    harness.auth.renew_error = None
     harness.release()
     await _eventually(lambda: harness.cloud.connected)
 
@@ -829,11 +847,12 @@ async def test_rpc_auth_error_renews_once(harness: Harness) -> None:
 
     await harness.cloud.async_start()
 
-    assert harness.transport.calls[:2] == [
+    assert harness.transport.calls[:3] == [
         ("GetDeviceProfiles", "access-1"),
+        ("RenewAccess", "access-1"),
         ("GetDeviceProfiles", "access-2"),
     ]
-    assert harness.auth.renewals == 1
+    assert harness.transport.methods().count("RenewAccess") == 1
 
 
 async def test_nats_auth_error_renews_and_rereads_structure(harness: Harness) -> None:
@@ -860,7 +879,7 @@ async def test_start_fresh_token_rejected_is_connection_error(harness: Harness) 
     with pytest.raises(TionConnectionError, match="fresh token rejected"):
         await harness.cloud.async_start()
 
-    assert harness.auth.renewals == 1
+    assert harness.transport.methods().count("RenewAccess") == 1
     assert harness.cloud.auth_error is None
     assert harness.broker.connections == []
     assert not harness.cloud.connected
@@ -877,7 +896,7 @@ async def test_rpc_fresh_token_rejected_is_connection_error(harness: Harness) ->
     with pytest.raises(TionConnectionError, match="fresh token rejected"):
         await harness.cloud.async_start()
 
-    assert harness.auth.renewals == 1
+    assert harness.transport.methods().count("RenewAccess") == 1
     assert harness.cloud.auth_error is None
 
 
@@ -895,6 +914,24 @@ async def test_refresh_fresh_token_rejected_is_connection_error(
         await harness.cloud.async_refresh()
 
     assert harness.cloud.auth_error is None
+
+
+async def test_refresh_with_a_remembered_refusal(harness: Harness) -> None:
+    """Guard: with the token expired, a remembered refusal fails without asking Tion."""
+    await harness.cloud.async_start()
+    harness.transport.answers["RenewAccess"] = [
+        error_response(1, "Renew session expired")
+    ]
+    harness.transport.now = TOKENS.access_expires_at
+    with pytest.raises(TionAuthError) as refused:
+        await harness.cloud.async_refresh()
+
+    with pytest.raises(TionAuthError) as remembered:
+        await harness.cloud.async_refresh()
+
+    assert harness.transport.methods().count("RenewAccess") == 1
+    assert remembered.value is refused.value
+    assert harness.cloud.auth_error is refused.value
 
 
 async def test_start_failure_after_connect_stops_everything(
@@ -1002,10 +1039,12 @@ async def hanging_up_nats_url() -> AsyncIterator[str]:
 @pytest.mark.parametrize("create_task", ["eager"], indirect=True)
 @pytest.mark.usefixtures("socket_enabled")
 async def test_start_fails_when_real_channel_is_lost_during_login(
-    create_task: TaskFactory | None, hanging_up_nats_url: str
+    create_task: TaskFactory | None,
+    hanging_up_nats_url: str,
+    transport: FakeTransport,
+    auth: TionAuth,
 ) -> None:
     """An eager reader that sees the loss inside the connect fails the start."""
-    transport = FakeTransport()
     transport.answers["GetFullStructureLocations"] = [structure_response()]
     transport.ssl_context = True
 
@@ -1013,7 +1052,7 @@ async def test_start_fails_when_real_channel_is_lost_during_login(
         transport.session = session
         cloud = TionCloud(
             transport,
-            FakeAuth(),
+            auth,
             create_task=create_task,
             connect=partial(NatsConnection.async_connect, url=hanging_up_nats_url),
         )
@@ -1066,30 +1105,62 @@ async def test_reconnect_auth_failure_waits_and_retries(harness: Harness) -> Non
     """A terminal renew in the background reports auth_error, waits, then tries again."""
     await harness.cloud.async_start()
     harness.hold.add(RENEW_RETRY_INTERVAL)
-    harness.broker.connect_errors = [
-        TionAuthError("Authorization Violation"),
-        TionAuthError("Authorization Violation"),
+    # The retry needs no refusal to renew: by then the access token has expired.
+    harness.broker.connect_errors = [TionAuthError("Authorization Violation")]
+    later = SERVER_TIME + RENEW_RETRY_INTERVAL
+    harness.transport.answers["RenewAccess"] = [
+        error_response(1, "Renew session expired"),
+        token_response("access-2", later + ACCESS_TTL),
     ]
-    harness.auth.renew_failure = TionAuthError("Renew session expired")
     notified: list[TionAuthError | None] = []
     harness.cloud.add_listener(lambda: notified.append(harness.cloud.auth_error))
 
     harness.broker.last.drop(TionAuthError("User Authentication Expired"))
     await _eventually(lambda: RENEW_RETRY_INTERVAL in harness.sleeps)
 
-    assert str(harness.cloud.auth_error) == "Renew session expired"
+    assert (
+        str(harness.cloud.auth_error)
+        == "RenewAccess rejected (1): Renew session expired"
+    )
     assert notified[-1] is harness.cloud.auth_error
     assert not harness.cloud.connected
     assert len(harness.broker.connections) == 1
 
-    harness.auth.renew_failure = None
+    harness.transport.now = later
     harness.release()
     await _eventually(lambda: harness.cloud.connected)
 
     assert harness.cloud.auth_error is None
     assert notified[-1] is None
-    assert harness.auth.renewals == 1
+    assert [call for call in harness.transport.calls if call[0] == "RenewAccess"] == [
+        ("RenewAccess", "access-1"),
+        ("RenewAccess", "access-1"),
+    ]
     assert harness.sleeps == [1.0, RENEW_RETRY_INTERVAL, 1.0]
+
+
+async def test_reconnect_with_a_remembered_refusal(harness: Harness) -> None:
+    """Guard: with the token expired, a remembered refusal pauses the reconnect."""
+    await harness.cloud.async_start()
+    harness.hold.add(RENEW_RETRY_INTERVAL)
+    harness.transport.answers["RenewAccess"] = [
+        error_response(1, "Renew session expired")
+    ]
+    harness.transport.now = TOKENS.access_expires_at
+    with pytest.raises(TionAuthError) as refused:
+        await harness.cloud.async_refresh()
+    harness.broker.last.drop(TionConnectionError("gone"))
+    before = harness.notifications
+
+    await _eventually(lambda: RENEW_RETRY_INTERVAL in harness.sleeps)
+
+    assert harness.transport.methods().count("RenewAccess") == 1
+    assert harness.notifications == before + 1
+    assert harness.cloud.auth_error is refused.value
+    assert harness.sleeps == [1.0, RENEW_RETRY_INTERVAL]
+    assert not harness.cloud.connected
+    # The reconnect waits on; stop it before the test ends.
+    await harness.cloud.async_stop()
 
 
 async def test_nats_fresh_token_rejected_keeps_reconnecting(harness: Harness) -> None:
@@ -1112,11 +1183,15 @@ async def test_renewal_elsewhere_wakes_reconnect(harness: Harness) -> None:
     await harness.cloud.async_start()
     harness.hold.add(RENEW_RETRY_INTERVAL)
     harness.broker.connect_errors = [TionAuthError("Authorization Violation")]
-    harness.auth.renew_failure = TionAuthError("Renew session expired")
+    later = SERVER_TIME + RENEW_RETRY_INTERVAL
+    harness.transport.answers["RenewAccess"] = [
+        error_response(1, "Renew session expired"),
+        token_response("access-2", later + ACCESS_TTL),
+    ]
     harness.broker.last.drop(TionAuthError("User Authentication Expired"))
     await _eventually(lambda: RENEW_RETRY_INTERVAL in harness.sleeps)
 
-    harness.auth.renew_failure = None
+    harness.transport.now = later
     await harness.auth.async_renew_access()
     await _eventually(lambda: harness.cloud.connected)
 
@@ -1131,7 +1206,9 @@ async def test_stop_during_renew_wait(
     await harness.cloud.async_start()
     harness.hold.add(RENEW_RETRY_INTERVAL)
     harness.broker.connect_errors = [TionAuthError("Authorization Violation")]
-    harness.auth.renew_failure = TionAuthError("Renew session expired")
+    harness.transport.answers["RenewAccess"] = [
+        error_response(1, "Renew session expired")
+    ]
     harness.broker.last.drop(TionAuthError("User Authentication Expired"))
     await _eventually(lambda: RENEW_RETRY_INTERVAL in harness.sleeps)
 
@@ -1151,7 +1228,6 @@ async def test_stop_unsubscribes_from_token_updates(harness: Harness) -> None:
 
     await harness.auth.async_renew_access()
 
-    assert harness.auth.listeners == []
     assert harness.notifications == before
 
 
@@ -1396,17 +1472,6 @@ async def test_command_for_unknown_device(harness: Harness) -> None:
     assert "NOPE000001" not in str(exc_info.value)
 
 
-async def test_set_auto_control_for_unknown_room(harness: Harness) -> None:
-    """Auto control must target a room of the account; the error carries no ID."""
-    await harness.cloud.async_start()
-    unknown_room = UUID(int=0xBAD)
-
-    with pytest.raises(ValueError) as exc_info:
-        await harness.cloud.async_set_auto_control(unknown_room, enabled=True)
-
-    assert str(unknown_room) not in str(exc_info.value)
-
-
 def _sent_auto_controls(harness: Harness) -> list[bytes]:
     return [
         payload
@@ -1548,12 +1613,13 @@ async def test_set_auto_control_algorithm(
 async def test_set_auto_control_rejects(
     harness: Harness, room_id: UUID, changes: dict[str, Any]
 ) -> None:
-    """Invalid requests fail before reaching the server."""
+    """Invalid requests fail before reaching the server; the error carries no ID."""
     await harness.cloud.async_start()
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as exc_info:
         await harness.cloud.async_set_auto_control(room_id, **changes)
 
+    assert str(room_id) not in str(exc_info.value)
     assert _sent_auto_controls(harness) == []
 
 
@@ -1585,27 +1651,25 @@ def _location_ids(harness: Harness, method: str) -> list[UUID | None]:
     ]
 
 
+@pytest.mark.parametrize(
+    ("room_id", "location_id"),
+    [
+        pytest.param(ROOM_ID, LOCATION_ID, id="first_location"),
+        pytest.param(SECOND_ROOM_ID, SECOND_LOCATION_ID, id="second_location"),
+    ],
+)
 async def test_set_auto_control_sends_the_rooms_location_id(
-    harness: Harness,
+    harness: Harness, room_id: UUID, location_id: UUID
 ) -> None:
     """The room RPC names the location that holds the room."""
-    await harness.cloud.async_start()
-
-    await harness.cloud.async_set_auto_control(ROOM_ID, enabled=True)
-
-    assert _location_ids(harness, "SetAutoControlParams") == [LOCATION_ID]
-
-
-async def test_set_auto_control_uses_room_location(harness: Harness) -> None:
-    """A room of a second location sends that location's id."""
     harness.transport.answers["GetFullStructureLocations"] = [
         cloud_structure(extra_location=True)
     ]
     await harness.cloud.async_start()
 
-    await harness.cloud.async_set_auto_control(SECOND_ROOM_ID, enabled=True)
+    await harness.cloud.async_set_auto_control(room_id, enabled=True)
 
-    assert _location_ids(harness, "SetAutoControlParams") == [SECOND_LOCATION_ID]
+    assert _location_ids(harness, "SetAutoControlParams") == [location_id]
 
 
 async def test_set_auto_control_retry_keeps_location_id(harness: Harness) -> None:

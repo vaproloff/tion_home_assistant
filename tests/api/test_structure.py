@@ -1,14 +1,13 @@
 """Tests for the location structure and room auto mode messages."""
 
 from collections.abc import Mapping
-from pathlib import Path
 from uuid import UUID
 
 import pytest
 
 from custom_components.tion.api.exceptions import TionApiError
 from custom_components.tion.api.model import AutoControl, Device, Room
-from custom_components.tion.api.profiles import DeviceProfile, decode_profiles
+from custom_components.tion.api.profiles import DeviceProfile
 from custom_components.tion.api.protobuf import ProtoMessage, encode_varint
 from custom_components.tion.api.structure import (
     check_set_auto_control,
@@ -33,15 +32,8 @@ from .payloads import (  # noqa: TID251
     structure_response,
 )
 
-FIXTURE = Path(__file__).parent / "fixtures" / "device_profiles.bin"
 UNKNOWN_PROFILE = UUID("0199bbbb-0000-7000-8000-000000000001")
 MAC_4S = 0x0000_03FB_39B5_A6EF
-
-
-@pytest.fixture(scope="module")
-def profiles() -> dict[UUID, DeviceProfile]:
-    """The recorded profile catalog."""
-    return decode_profiles(FIXTURE.read_bytes())
 
 
 def _home() -> bytes:

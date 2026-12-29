@@ -31,24 +31,22 @@ from custom_components.tion.api.exceptions import (
     TionAuthStaleError,
     TionConnectionError,
 )
-from custom_components.tion.api.protobuf import (
-    ProtoMessage,
-    encode_bytes,
-    encode_string,
-    encode_varint,
-)
+from custom_components.tion.api.protobuf import ProtoMessage, encode_bytes
+
+from .payloads import ACCESS_TTL, REFRESH_TTL, error_response, token_response  # noqa: TID251
 
 NOW = 1_790_000_000.0
-ACCESS_TTL = 900
-REFRESH_TTL = 30 * 24 * 3600
 EMAIL_TOKEN = b"signed-email-token"
 LOGIN_TOKEN = b"signed-login-token"
+TOKEN_RESPONSE = token_response(
+    "access-2", NOW + ACCESS_TTL, renew="renew-1", refresh_expires_at=NOW + REFRESH_TTL
+)
 
 Response = bytes | Exception | Callable[[], bytes]
 
 
-class FakeTransport:
-    """Scripted stand-in for TionTransport; `now` is the server clock."""
+class ScriptedTransport:
+    """TionTransport stand-in answering from one queue; `now` is the server clock."""
 
     def __init__(self, *responses: Response) -> None:
         """Queue the responses returned by successive calls."""
@@ -81,29 +79,6 @@ class FakeTransport:
         return response
 
 
-def _error(field: int, code: int, message: str = "nope") -> bytes:
-    return encode_bytes(field, encode_varint(1, code) + encode_string(2, message))
-
-
-def _timestamp(seconds: float) -> bytes:
-    return encode_varint(1, int(seconds))
-
-
-def _token(
-    access: str = "access-2",
-    renew: str | None = "renew-1",
-    access_expires_at: float = NOW + ACCESS_TTL,
-    refresh_expires_at: float | None = NOW + REFRESH_TTL,
-) -> bytes:
-    """Encode a GetTokenResponse/RenewAccessResponse carrying a Token."""
-    token = encode_string(1, access) + encode_bytes(3, _timestamp(access_expires_at))
-    if refresh_expires_at is not None:
-        token += encode_bytes(4, _timestamp(refresh_expires_at))
-    if renew is not None:
-        token += encode_string(5, renew)
-    return encode_bytes(1, token)
-
-
 def _tokens(access_expires_in: float = ACCESS_TTL) -> TionTokens:
     return TionTokens(
         access_token="access-1",
@@ -117,7 +92,7 @@ def _sha256(text: str) -> bytes:
     return hashlib.sha256(text.encode()).digest()
 
 
-async def _auth_with_code_sent(transport: FakeTransport) -> TionAuth:
+async def _auth_with_code_sent(transport: ScriptedTransport) -> TionAuth:
     auth = TionAuth(transport, TionDeviceKey.generate())
     await auth.async_get_confirmation_code("user@example.com", "secret", "captcha")
     return auth
@@ -125,8 +100,8 @@ async def _auth_with_code_sent(transport: FakeTransport) -> TionAuth:
 
 async def test_login_chain_sends_linked_verifiers_and_registers_key() -> None:
     """The three login calls carry the PKCE-like verifier chain and the key."""
-    transport = FakeTransport(
-        encode_bytes(1, EMAIL_TOKEN), encode_bytes(2, LOGIN_TOKEN), _token()
+    transport = ScriptedTransport(
+        encode_bytes(1, EMAIL_TOKEN), encode_bytes(2, LOGIN_TOKEN), TOKEN_RESPONSE
     )
     device_key = TionDeviceKey.generate()
     auth = TionAuth(transport, device_key)
@@ -197,7 +172,9 @@ async def test_get_confirmation_code_rejections(
 ) -> None:
     """Known GetConfirmationCode errors become config flow error keys."""
     caplog.set_level(logging.DEBUG)
-    auth = TionAuth(FakeTransport(_error(2, code)), TionDeviceKey.generate())
+    auth = TionAuth(
+        ScriptedTransport(error_response(code, "nope")), TionDeviceKey.generate()
+    )
 
     with pytest.raises(TionLoginError) as exc_info:
         await auth.async_get_confirmation_code("user@example.com", "bad", "captcha")
@@ -209,7 +186,9 @@ async def test_get_confirmation_code_rejections(
 
 async def test_unmapped_login_error_is_api_error() -> None:
     """An unexpected server error code is an API error, not a login error."""
-    auth = TionAuth(FakeTransport(_error(2, 1)), TionDeviceKey.generate())
+    auth = TionAuth(
+        ScriptedTransport(error_response(1, "nope")), TionDeviceKey.generate()
+    )
 
     with pytest.raises(TionApiError):
         await auth.async_get_confirmation_code("user@example.com", "pw", "captcha")
@@ -217,7 +196,7 @@ async def test_unmapped_login_error_is_api_error() -> None:
 
 async def test_empty_login_response_is_api_error() -> None:
     """A response with neither result nor error is an API error."""
-    auth = TionAuth(FakeTransport(b""), TionDeviceKey.generate())
+    auth = TionAuth(ScriptedTransport(b""), TionDeviceKey.generate())
 
     with pytest.raises(TionApiError):
         await auth.async_get_confirmation_code("user@example.com", "pw", "captcha")
@@ -232,7 +211,7 @@ async def test_empty_login_response_is_api_error() -> None:
 )
 async def test_check_code_accepts_decorated_digits(code: str, sent: int) -> None:
     """Whitespace, a letter prefix or dashes around the digits are tolerated."""
-    transport = FakeTransport(
+    transport = ScriptedTransport(
         encode_bytes(1, EMAIL_TOKEN), encode_bytes(2, LOGIN_TOKEN)
     )
     auth = await _auth_with_code_sent(transport)
@@ -252,7 +231,7 @@ async def test_check_code_accepts_decorated_digits(code: str, sent: int) -> None
 )
 async def test_check_code_rejects_non_numeric_without_calling(code: str) -> None:
     """A code that cannot be a uint32 fails locally as invalid_code."""
-    transport = FakeTransport(encode_bytes(1, EMAIL_TOKEN))
+    transport = ScriptedTransport(encode_bytes(1, EMAIL_TOKEN))
     auth = await _auth_with_code_sent(transport)
 
     with pytest.raises(TionLoginError) as exc_info:
@@ -272,7 +251,9 @@ async def test_check_code_rejects_non_numeric_without_calling(code: str) -> None
 )
 async def test_check_code_rejections(code: int, reason: str) -> None:
     """Known CheckConfirmationCode errors become config flow error keys."""
-    transport = FakeTransport(encode_bytes(1, EMAIL_TOKEN), _error(3, code))
+    transport = ScriptedTransport(
+        encode_bytes(1, EMAIL_TOKEN), error_response(code, "nope", field=3)
+    )
     auth = await _auth_with_code_sent(transport)
 
     with pytest.raises(TionLoginError) as exc_info:
@@ -283,7 +264,7 @@ async def test_check_code_rejections(code: int, reason: str) -> None:
 
 async def test_password_token_means_password_not_set() -> None:
     """A PasswordToken instead of a LoginToken means no permanent password."""
-    transport = FakeTransport(encode_bytes(1, EMAIL_TOKEN), encode_bytes(1, b"pwd"))
+    transport = ScriptedTransport(encode_bytes(1, EMAIL_TOKEN), encode_bytes(1, b"pwd"))
     auth = await _auth_with_code_sent(transport)
 
     with pytest.raises(TionLoginError) as exc_info:
@@ -294,8 +275,10 @@ async def test_password_token_means_password_not_set() -> None:
 
 async def test_code_retry_reuses_email_verifier() -> None:
     """After a wrong code the same EmailToken and verifier are sent again."""
-    transport = FakeTransport(
-        encode_bytes(1, EMAIL_TOKEN), _error(3, 2), encode_bytes(2, LOGIN_TOKEN)
+    transport = ScriptedTransport(
+        encode_bytes(1, EMAIL_TOKEN),
+        error_response(2, "nope", field=3),
+        encode_bytes(2, LOGIN_TOKEN),
     )
     auth = await _auth_with_code_sent(transport)
     with pytest.raises(TionLoginError):
@@ -310,8 +293,10 @@ async def test_code_retry_reuses_email_verifier() -> None:
 
 async def test_get_token_login_token_expired_needs_new_login() -> None:
     """An expired LoginToken is reported so the flow can restart the login."""
-    transport = FakeTransport(
-        encode_bytes(1, EMAIL_TOKEN), encode_bytes(2, LOGIN_TOKEN), _error(2, 2)
+    transport = ScriptedTransport(
+        encode_bytes(1, EMAIL_TOKEN),
+        encode_bytes(2, LOGIN_TOKEN),
+        error_response(2, "nope"),
     )
     auth = await _auth_with_code_sent(transport)
     await auth.async_check_confirmation_code("1111")
@@ -326,13 +311,19 @@ async def test_get_token_login_token_expired_needs_new_login() -> None:
 @pytest.mark.parametrize(
     ("response", "error"),
     [
-        pytest.param(_error(2, 5), TionApiError, id="get_token_error"),
-        pytest.param(_token(renew=None), TionApiError, id="incomplete_token"),
+        pytest.param(error_response(5, "nope"), TionApiError, id="get_token_error"),
+        pytest.param(
+            token_response(
+                "access-2", NOW + ACCESS_TTL, refresh_expires_at=NOW + REFRESH_TTL
+            ),
+            TionApiError,
+            id="incomplete_token",
+        ),
     ],
 )
 async def test_get_token_failures(response: bytes, error: type[Exception]) -> None:
     """GetToken rejections and incomplete tokens never yield a session."""
-    transport = FakeTransport(
+    transport = ScriptedTransport(
         encode_bytes(1, EMAIL_TOKEN), encode_bytes(2, LOGIN_TOKEN), response
     )
     auth = await _auth_with_code_sent(transport)
@@ -346,7 +337,7 @@ async def test_get_token_failures(response: bytes, error: type[Exception]) -> No
 
 async def test_steps_out_of_order_raise() -> None:
     """Checking a code before requesting one is a programming error."""
-    auth = TionAuth(FakeTransport(), TionDeviceKey.generate())
+    auth = TionAuth(ScriptedTransport(), TionDeviceKey.generate())
 
     with pytest.raises(RuntimeError):
         await auth.async_check_confirmation_code("1111")
@@ -356,7 +347,7 @@ async def test_steps_out_of_order_raise() -> None:
 
 async def test_ensure_valid_keeps_fresh_token() -> None:
     """A token far from expiry is returned without a call."""
-    transport = FakeTransport()
+    transport = ScriptedTransport()
     auth = TionAuth(transport, TionDeviceKey.generate(), _tokens())
 
     assert await auth.async_ensure_valid() == "access-1"
@@ -365,7 +356,7 @@ async def test_ensure_valid_keeps_fresh_token() -> None:
 
 async def test_ensure_valid_renews_near_expiry_with_signed_proof() -> None:
     """Under the threshold RenewAccess is sent with Bearer and an ES256 proof."""
-    transport = FakeTransport(_token(renew=None, refresh_expires_at=None))
+    transport = ScriptedTransport(token_response("access-2", NOW + ACCESS_TTL))
     device_key = TionDeviceKey.generate()
     auth = TionAuth(transport, device_key, _tokens(access_expires_in=30))
     seen: list[TionTokens] = []
@@ -411,7 +402,7 @@ async def test_ensure_valid_renews_near_expiry_with_signed_proof() -> None:
 
 async def test_ensure_valid_uses_server_clock() -> None:
     """Expiry and the proof timestamp follow the server clock, not the local one."""
-    transport = FakeTransport(_token())
+    transport = ScriptedTransport(TOKEN_RESPONSE)
     transport.now = NOW + ACCESS_TTL - 10
     auth = TionAuth(transport, TionDeviceKey.generate(), _tokens())
 
@@ -422,7 +413,7 @@ async def test_ensure_valid_uses_server_clock() -> None:
 
 async def test_concurrent_ensure_valid_renews_once() -> None:
     """Parallel callers near expiry share a single RenewAccess."""
-    transport = FakeTransport(_token())
+    transport = ScriptedTransport(TOKEN_RESPONSE)
     auth = TionAuth(transport, TionDeviceKey.generate(), _tokens(access_expires_in=5))
 
     results = await asyncio.gather(auth.async_ensure_valid(), auth.async_ensure_valid())
@@ -433,7 +424,7 @@ async def test_concurrent_ensure_valid_renews_once() -> None:
 
 async def test_expired_refresh_window_still_asks_server() -> None:
     """The stored window is advisory: the server decides whether to renew."""
-    transport = FakeTransport(_token())
+    transport = ScriptedTransport(TOKEN_RESPONSE)
     transport.now = NOW + REFRESH_TTL
     auth = TionAuth(transport, TionDeviceKey.generate(), _tokens(access_expires_in=0))
 
@@ -443,7 +434,7 @@ async def test_expired_refresh_window_still_asks_server() -> None:
 
 async def test_terminal_renew_error_is_remembered_until_interval() -> None:
     """After a terminal code the server is not asked again for RENEW_RETRY_INTERVAL."""
-    transport = FakeTransport(_error(2, 1), _token())
+    transport = ScriptedTransport(error_response(1, "nope"), TOKEN_RESPONSE)
     auth = TionAuth(transport, TionDeviceKey.generate(), _tokens(access_expires_in=0))
 
     with pytest.raises(TionAuthError) as first:
@@ -465,7 +456,7 @@ async def test_terminal_renew_error_is_remembered_until_interval() -> None:
 
 async def test_renew_transport_auth_error_is_connection_error() -> None:
     """A 401 on the RenewAccess call itself is a server fault, not a dead session."""
-    transport = FakeTransport(TionAuthError("RenewAccess: HTTP 401"))
+    transport = ScriptedTransport(TionAuthError("RenewAccess: HTTP 401"))
     auth = TionAuth(transport, TionDeviceKey.generate(), _tokens())
 
     with pytest.raises(TionConnectionError, match="rejected by transport"):
@@ -477,7 +468,7 @@ async def test_renew_transport_auth_error_is_connection_error() -> None:
 
 async def test_renew_error_starts_empty_and_survives_connection_errors() -> None:
     """Only a terminal server answer is remembered; a network error is not."""
-    transport = FakeTransport(TionConnectionError("down"))
+    transport = ScriptedTransport(TionConnectionError("down"))
     auth = TionAuth(transport, TionDeviceKey.generate(), _tokens())
 
     assert auth.renew_error is None
@@ -488,7 +479,7 @@ async def test_renew_error_starts_empty_and_survives_connection_errors() -> None
 
 async def test_not_logged_in_is_auth_error() -> None:
     """A session without tokens cannot produce an access token."""
-    auth = TionAuth(FakeTransport(), TionDeviceKey.generate())
+    auth = TionAuth(ScriptedTransport(), TionDeviceKey.generate())
 
     with pytest.raises(TionAuthError):
         await auth.async_ensure_valid()
@@ -508,7 +499,7 @@ async def test_renew_rejections(
 ) -> None:
     """Terminal renew errors demand a new login; others are API errors."""
     caplog.set_level(logging.DEBUG)
-    transport = FakeTransport(_error(2, code))
+    transport = ScriptedTransport(error_response(code, "nope"))
     auth = TionAuth(transport, TionDeviceKey.generate(), _tokens())
 
     with pytest.raises(error):
@@ -521,13 +512,13 @@ async def test_renew_rejections(
 
 async def test_invalid_device_proof_retried_once_with_resynced_clock() -> None:
     """InvalidDeviceProof is retried once with a fresh ts and nonce."""
-    transport = FakeTransport()
+    transport = ScriptedTransport()
 
     def resync_then_reject() -> bytes:
         transport.now = NOW + 120
-        return _error(2, 2)
+        return error_response(2, "nope")
 
-    transport.responses = [resync_then_reject, _token()]
+    transport.responses = [resync_then_reject, TOKEN_RESPONSE]
     auth = TionAuth(transport, TionDeviceKey.generate(), _tokens())
 
     tokens = await auth.async_renew_access()
@@ -541,7 +532,7 @@ async def test_invalid_device_proof_retried_once_with_resynced_clock() -> None:
 
 async def test_repeated_invalid_device_proof_is_terminal() -> None:
     """A second InvalidDeviceProof gives up with an auth error."""
-    transport = FakeTransport(_error(2, 2), _error(2, 2))
+    transport = ScriptedTransport(error_response(2, "nope"), error_response(2, "nope"))
     auth = TionAuth(transport, TionDeviceKey.generate(), _tokens())
 
     with pytest.raises(TionAuthError):
@@ -552,7 +543,7 @@ async def test_repeated_invalid_device_proof_is_terminal() -> None:
 
 async def test_renew_connection_error_keeps_tokens() -> None:
     """A network failure propagates and leaves the session untouched."""
-    transport = FakeTransport(TionConnectionError("down"))
+    transport = ScriptedTransport(TionConnectionError("down"))
     auth = TionAuth(transport, TionDeviceKey.generate(), _tokens())
 
     with pytest.raises(TionConnectionError):
@@ -563,7 +554,9 @@ async def test_renew_connection_error_keeps_tokens() -> None:
 
 async def test_listener_unsubscribe() -> None:
     """A removed listener is no longer called."""
-    auth = TionAuth(FakeTransport(_token()), TionDeviceKey.generate(), _tokens())
+    auth = TionAuth(
+        ScriptedTransport(TOKEN_RESPONSE), TionDeviceKey.generate(), _tokens()
+    )
     seen: list[TionTokens] = []
     unsubscribe = auth.add_update_listener(seen.append)
 
@@ -603,7 +596,7 @@ def test_tokens_repr_hides_secrets() -> None:
 
 async def test_renew_failed_precondition_is_terminal() -> None:
     """A gRPC FAILED_PRECONDITION on RenewAccess means the device proof is dead."""
-    transport = FakeTransport(
+    transport = ScriptedTransport(
         TionApiError("RenewAccess: grpc-status 9 FAILED_PRECONDITION", grpc_status=9)
     )
     auth = TionAuth(transport, TionDeviceKey.generate(), _tokens())
@@ -621,8 +614,9 @@ async def test_renew_failed_precondition_is_terminal() -> None:
 
 async def test_other_api_errors_on_renew_start_a_streak_only() -> None:
     """Any other API error is retried and merely starts the failure streak."""
-    transport = FakeTransport(
-        TionApiError("RenewAccess: grpc-status 2 UNKNOWN", grpc_status=2), _token()
+    transport = ScriptedTransport(
+        TionApiError("RenewAccess: grpc-status 2 UNKNOWN", grpc_status=2),
+        TOKEN_RESPONSE,
     )
     auth = TionAuth(transport, TionDeviceKey.generate(), _tokens())
 
@@ -638,11 +632,11 @@ async def test_other_api_errors_on_renew_start_a_streak_only() -> None:
 
 async def test_renew_failure_streak_becomes_auth_error_after_stale_interval() -> None:
     """An hour of failed renewals flags the session without blocking retries."""
-    transport = FakeTransport(
+    transport = ScriptedTransport(
         TionConnectionError("down"),
         TionConnectionError("down"),
         TionConnectionError("down"),
-        _token(),
+        TOKEN_RESPONSE,
     )
     auth = TionAuth(transport, TionDeviceKey.generate(), _tokens())
 
@@ -671,8 +665,8 @@ async def test_renew_failure_streak_becomes_auth_error_after_stale_interval() ->
 
 async def test_renew_success_clears_streak_before_listeners() -> None:
     """Listeners of a successful renewal already see renew_error cleared."""
-    transport = FakeTransport(
-        TionConnectionError("down"), TionConnectionError("down"), _token()
+    transport = ScriptedTransport(
+        TionConnectionError("down"), TionConnectionError("down"), TOKEN_RESPONSE
     )
     auth = TionAuth(transport, TionDeviceKey.generate(), _tokens())
     seen: list[TionAuthError | None] = []
@@ -692,8 +686,10 @@ async def test_renew_success_clears_streak_before_listeners() -> None:
 
 async def test_terminal_error_outranks_the_streak() -> None:
     """A remembered terminal refusal is what renew_error reports."""
-    transport = FakeTransport(
-        TionConnectionError("down"), TionConnectionError("down"), _error(2, 1)
+    transport = ScriptedTransport(
+        TionConnectionError("down"),
+        TionConnectionError("down"),
+        error_response(1, "nope"),
     )
     auth = TionAuth(transport, TionDeviceKey.generate(), _tokens())
 

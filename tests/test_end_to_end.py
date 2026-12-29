@@ -10,6 +10,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.tion.api import (
+    TionAuth,
     TionCloud,
     TionDeviceKey,
     TionTokens,
@@ -37,14 +38,12 @@ from .api.fakes import (  # noqa: TID251
     MISSING_PROFILE,
     SID,
     STATION,
-    FakeAuth as FakeSession,
     FakeBroker,
     FakeTransport,
     cloud_structure,
 )
 from .api.payloads import ROOM_ID, auto_control_changed, state_report  # noqa: TID251
 from .common import PID_SENSOR, entity_id, pid_options  # noqa: TID251
-from .fake_cloud import FakeAuth  # noqa: TID251
 
 
 @pytest.fixture
@@ -66,23 +65,21 @@ async def loaded_entry(
     broker: FakeBroker,
     structure: bytes,
 ) -> MockConfigEntry:
-    """Set up the entry on a real TionCloud and the entry's task factory."""
+    """Set up the entry on a real session and cloud with the entry's task factory."""
 
     async def create_cloud(
         hass: HomeAssistant,
         device_key: TionDeviceKey,
         tokens: TionTokens,
         create_task: TaskFactory,
-    ) -> tuple[FakeAuth, TionCloud]:
+    ) -> tuple[TionAuth, TionCloud]:
         transport = FakeTransport()
         transport.answers["GetFullStructureLocations"] = [structure]
+        auth = TionAuth(transport, device_key, tokens)
         cloud = TionCloud(
-            transport,
-            FakeSession(),
-            create_task=create_task,
-            connect=broker.connect,
+            transport, auth, create_task=create_task, connect=broker.connect
         )
-        return FakeAuth(), cloud
+        return auth, cloud
 
     with patch("custom_components.tion.async_create_cloud", side_effect=create_cloud):
         await hass.config_entries.async_setup(config_entry.entry_id)

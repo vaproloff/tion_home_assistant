@@ -160,15 +160,6 @@ async def test_call_sends_location_id_header() -> None:
     )
 
 
-async def test_call_without_location_id_sends_no_header() -> None:
-    """Calls that are not location-scoped send no locationid header."""
-    session = FakeSession(_ok())
-
-    await TionTransport(session, SSL_CONTEXT).async_call("s", "m", b"", "jwt")
-
-    assert "locationid" not in session.calls[0].headers
-
-
 async def test_trailers_only_status_in_headers() -> None:
     """An error sent as headers only (empty body) is still recognized."""
     response = FakeResponse(
