@@ -140,22 +140,3 @@ def test_deactivate_forgets_baseline() -> None:
 
     assert controller.preset_mode == PRESET_NONE
     assert controller.saved is None
-
-
-@pytest.mark.parametrize(
-    ("active", "expected_mode", "expected_saved"),
-    [
-        pytest.param("eco", "eco", SpeedBaseline(1), id="known"),
-        pytest.param("sleep", PRESET_NONE, None, id="unknown"),
-    ],
-)
-def test_restore(
-    active: str, expected_mode: str, expected_saved: Baseline | None
-) -> None:
-    """Restore rehydrates a known preset and ignores an unknown one."""
-    controller = _controller()
-
-    controller.restore(active, SpeedBaseline(1))
-
-    assert controller.preset_mode == expected_mode
-    assert controller.saved == expected_saved

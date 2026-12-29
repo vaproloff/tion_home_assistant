@@ -31,13 +31,11 @@ class PidState:
 class PidOutput:
     """Calculated PID output mapped to a Tion speed command."""
 
-    error: float
     p_output: float
     i_output: float
     d_output: float
     raw_output: float
     speed: int
-    is_on: bool
 
 
 class PidController:
@@ -87,29 +85,19 @@ class PidController:
         self.state.last_error = error
         self.state.last_time = now
 
-        if max_allowed == 0:
-            return PidOutput(
-                error=error,
-                p_output=p_output,
-                i_output=i_output,
-                d_output=d_output,
-                raw_output=raw_output,
-                speed=0,
-                is_on=False,
-            )
-
         output_percent = _clamp(raw_output, 0.0, 100.0)
-        speed = max(
-            min(max_allowed, round(output_percent / 100 * device_max_speed)),
-            min_allowed,
+        speed = (
+            0
+            if max_allowed == 0
+            else max(
+                min(max_allowed, round(output_percent / 100 * device_max_speed)),
+                min_allowed,
+            )
         )
-
         return PidOutput(
-            error=error,
             p_output=p_output,
             i_output=i_output,
             d_output=d_output,
             raw_output=raw_output,
             speed=speed,
-            is_on=speed > 0,
         )

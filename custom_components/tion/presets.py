@@ -149,10 +149,3 @@ class TionPresetController:
         """Drop back to PRESET_NONE and forget the baseline."""
         self._active = PRESET_NONE
         self._saved = None
-
-    def restore(self, active: str, saved: Baseline | None) -> None:
-        """Rehydrate after a restart; an unknown preset name is ignored."""
-        if active not in self.preset_modes:
-            return
-        self._active = active
-        self._saved = saved

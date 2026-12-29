@@ -40,15 +40,15 @@ from .pid import PidCoefficients, PidController, PidOutput
 
 _LOGGER = logging.getLogger(__name__)
 
-# Top speed when the breezer does not report one.
+# The fastest model's top speed, for a breezer or a room whose own is unknown.
 FALLBACK_SPEED_MAX = 6
 
 
 def breezer_speed_max(account: TionAccount, breezer_id: str) -> int:
-    """Return the breezer's top speed, FALLBACK_SPEED_MAX when it is unknown."""
+    """Return the breezer's top speed, FALLBACK_SPEED_MAX if the account lacks it."""
     device = account.device(breezer_id)
     breezer = view(device) if device is not None else None
-    if isinstance(breezer, Breezer) and breezer.speed_max is not None:
+    if isinstance(breezer, Breezer):
         return breezer.speed_max
     return FALLBACK_SPEED_MAX
 
@@ -64,7 +64,6 @@ class _StepData(NamedTuple):
     """What a PID step computes from."""
 
     breezer: Breezer
-    speed_max: int
     co2: float
 
 
@@ -224,7 +223,7 @@ class TionPidManager:
         self, breezer_id: str, limits: tuple[int, int] | None
     ) -> None:
         """Make PID keep to a preset's limits; None returns to its own."""
-        if (pid := self._pids.get(breezer_id)) is None:
+        if (pid := self._pids.get(breezer_id)) is None or pid.preset_limits == limits:
             return
         pid.preset_limits = limits
         self._step_if_active(breezer_id)
@@ -279,29 +278,24 @@ class TionPidManager:
         if not self._coordinator.device_available(breezer_id):
             return PidStatus.PAUSED_DEVICE_UNAVAILABLE
         breezer = self._breezer(breezer_id)
-        if (
-            breezer is None
-            or breezer.speed_max is None
-            or breezer.speed is None
-            or breezer.is_on is None
-        ):
+        if breezer is None or breezer.speed is None or breezer.is_on is None:
             return PidStatus.PAUSED_INVALID_DEVICE_DATA
         if (co2 := self._sensor_value(pid.sensor)) is None:
             return PidStatus.PAUSED_SENSOR_UNAVAILABLE
-        return _StepData(breezer, breezer.speed_max, co2)
+        return _StepData(breezer, co2)
 
     async def _async_regulate(self, breezer_id: str, pid: _BreezerPid) -> PidStatus:
         data = self._step_data(breezer_id, pid)
         if isinstance(data, PidStatus):
             return data
-        breezer, device_max_speed, co2 = data
+        breezer, co2 = data
         speed_min, speed_max = self.effective_limits(breezer_id)
         output = pid.controller.calculate(
             source_co2=co2,
             target_co2=self.target(breezer_id),
             speed_min=speed_min,
             speed_max=speed_max,
-            device_max_speed=device_max_speed,
+            device_max_speed=breezer.speed_max,
             now=time.monotonic(),
         )
         if not (changes := _command_changes(breezer, output)):
@@ -352,7 +346,7 @@ class TionPidManager:
 
 def _command_changes(breezer: Breezer, output: PidOutput) -> dict[str, Any]:
     """Return what to send so the breezer runs as PID says; empty when it does."""
-    if not output.is_on:
+    if output.speed == 0:
         return {"is_on": False} if breezer.is_on else {}
     changes: dict[str, Any] = {}
     if not breezer.is_on:

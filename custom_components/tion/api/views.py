@@ -177,11 +177,11 @@ class Breezer(_DeviceView):
         return self._raw("fan_speed_level")
 
     @property
-    def speed_max(self) -> int | None:
-        """Return the highest fan speed level of this breezer."""
+    def speed_max(self) -> int:
+        """Return the highest fan speed level: the reported one, else the model's."""
         if reported := self._raw("fan_speed_maxavail"):
             return reported
-        return _SPEED_MAX_FALLBACK.get(self.device.product_id)
+        return _SPEED_MAX_FALLBACK[self.device.product_id]
 
     @property
     def target_temperature(self) -> float | None:
@@ -288,7 +288,7 @@ class Breezer(_DeviceView):
         match name:
             case "speed":
                 speed_max = self.speed_max
-                if speed_max is not None and not 0 <= value <= speed_max:
+                if not 0 <= value <= speed_max:
                     raise ValueError(f"speed={value} is out of 0..{speed_max}")
                 return _encode_value(self._writable("fan_speed_level"), value)
             case "target_temperature":

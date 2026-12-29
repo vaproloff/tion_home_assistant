@@ -10,23 +10,19 @@ INTEGRAL = PidCoefficients(kp=0.0, ki=0.01, kd=0.0)
 
 
 @pytest.mark.parametrize(
-    ("coefficients", "source_co2", "raw_output", "speed", "is_on"),
+    ("coefficients", "source_co2", "raw_output", "speed"),
     [
-        pytest.param(PROPORTIONAL, 900, 50, 3, True, id="above_target"),
-        pytest.param(PROPORTIONAL, 1000, 100, 6, True, id="clamped_to_full_speed"),
-        pytest.param(PROPORTIONAL_WITH_BASE, 800, 20, 1, True, id="base_at_target"),
+        pytest.param(PROPORTIONAL, 900, 50, 3, id="above_target"),
+        pytest.param(PROPORTIONAL, 1000, 100, 6, id="clamped_to_full_speed"),
+        pytest.param(PROPORTIONAL_WITH_BASE, 800, 20, 1, id="base_at_target"),
         pytest.param(
-            PROPORTIONAL_WITH_BASE, 700, -30, 0, False, id="base_overcome_below_target"
+            PROPORTIONAL_WITH_BASE, 700, -30, 0, id="base_overcome_below_target"
         ),
-        pytest.param(PROPORTIONAL, 700, -50, 0, False, id="off_below_target"),
+        pytest.param(PROPORTIONAL, 700, -50, 0, id="off_below_target"),
     ],
 )
 def test_pid_output(
-    coefficients: PidCoefficients,
-    source_co2: int,
-    raw_output: float,
-    speed: int,
-    is_on: bool,
+    coefficients: PidCoefficients, source_co2: int, raw_output: float, speed: int
 ) -> None:
     """One step maps the CO2 error to a percent output and that to a speed."""
     output = PidController(coefficients).calculate(
@@ -38,11 +34,7 @@ def test_pid_output(
         now=0,
     )
 
-    assert (output.raw_output, output.speed, output.is_on) == (
-        raw_output,
-        speed,
-        is_on,
-    )
+    assert (output.raw_output, output.speed) == (raw_output, speed)
 
 
 @pytest.mark.parametrize(
@@ -65,7 +57,7 @@ def test_pid_speed_limits(
         now=0,
     )
 
-    assert (output.speed, output.is_on) == (speed, True)
+    assert output.speed == speed
 
 
 def test_pid_output_exposes_calculation_terms() -> None:
