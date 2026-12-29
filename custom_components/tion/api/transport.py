@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 import contextlib
+from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from functools import cache
 import ssl
@@ -17,6 +18,9 @@ from .exceptions import TionApiError, TionAuthError, TionConnectionError
 
 API_URL = "https://api-v4.magicair.tion.ru:5000"
 REQUEST_TIMEOUT = 30
+# A server time that a datetime cannot hold is a broken header.
+_SERVER_TIME_MIN = datetime(1, 1, 1, tzinfo=UTC).timestamp()
+_SERVER_TIME_MAX = datetime(9999, 12, 31, 23, 59, 59, tzinfo=UTC).timestamp()
 
 GRPC_OK = 0
 GRPC_DEADLINE_EXCEEDED = 4
@@ -206,9 +210,16 @@ class TionTransport:
 def _server_time(headers: Mapping[str, str]) -> float | None:
     """Return the server clock from response headers, if present and valid."""
     if (server_ms := headers.get("x-server-time-ms")) is not None:
-        with contextlib.suppress(ValueError):
-            return int(server_ms) / 1000
+        with contextlib.suppress(ValueError, OverflowError):
+            return _in_range(int(server_ms) / 1000)
     if (date := headers.get("Date")) is not None:
-        with contextlib.suppress(ValueError):
-            return parsedate_to_datetime(date).timestamp()
+        with contextlib.suppress(ValueError, OverflowError):
+            return _in_range(parsedate_to_datetime(date).timestamp())
     return None
+
+
+def _in_range(server_time: float) -> float:
+    """Return the server time if a datetime can hold it, else raise ValueError."""
+    if not _SERVER_TIME_MIN <= server_time <= _SERVER_TIME_MAX:
+        raise ValueError(f"Server time {server_time} is out of range")
+    return server_time
