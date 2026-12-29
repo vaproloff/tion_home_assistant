@@ -27,7 +27,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 from .api.payloads import PROFILE_BS410  # noqa: TID251
-from .common import entity_id, pid_options  # noqa: TID251
+from .common import entity_id, entity_state, pid_options  # noqa: TID251
 from .fake_cloud import (  # noqa: TID251
     BEDROOM_AUTO,
     BEDROOM_ID,
@@ -74,10 +74,6 @@ def platforms() -> list[Platform]:
     return [Platform.NUMBER]
 
 
-def _state(hass: HomeAssistant, unique_id: str) -> str:
-    return hass.states.get(entity_id(hass, Platform.NUMBER, unique_id)).state
-
-
 async def _set(hass: HomeAssistant, unique_id: str, value: float) -> None:
     await hass.services.async_call(
         NUMBER_DOMAIN,
@@ -111,10 +107,10 @@ async def test_station_values_follow_the_room(
 ) -> None:
     """Station settings show the room's auto mode; breezers have none without PID."""
     assert [
-        _state(hass, f"{MAGICAIR}_min_speed_set"),
-        _state(hass, f"{MAGICAIR}_max_speed_set"),
-        _state(hass, f"{MAGICAIR}_target_co2"),
-        _state(hass, f"{MAGICAIR_310}_min_speed_set"),
+        entity_state(hass, Platform.NUMBER, f"{MAGICAIR}_min_speed_set"),
+        entity_state(hass, Platform.NUMBER, f"{MAGICAIR}_max_speed_set"),
+        entity_state(hass, Platform.NUMBER, f"{MAGICAIR}_target_co2"),
+        entity_state(hass, Platform.NUMBER, f"{MAGICAIR_310}_min_speed_set"),
     ] == ["1", "4", "800", STATE_UNAVAILABLE]
     assert (
         entity_registry.async_get_entity_id(
@@ -176,7 +172,7 @@ async def test_set_room_setting(
     await _set(hass, unique_id, value)
 
     assert cloud.calls == [("auto_control", (BEDROOM_ID, changes))]
-    assert _state(hass, unique_id) == str(value)
+    assert entity_state(hass, Platform.NUMBER, unique_id) == str(value)
 
 
 @pytest.mark.parametrize(
@@ -204,8 +200,14 @@ async def test_room_auto_removed(hass: HomeAssistant, cloud: FakeTionCloud) -> N
     cloud.push(set_room_auto(cloud.account, BEDROOM_ID, None))
     await hass.async_block_till_done()
 
-    assert _state(hass, f"{MAGICAIR}_target_co2") == STATE_UNAVAILABLE
-    assert _state(hass, f"{MAGICAIR}_min_speed_set") == STATE_UNAVAILABLE
+    assert (
+        entity_state(hass, Platform.NUMBER, f"{MAGICAIR}_target_co2")
+        == STATE_UNAVAILABLE
+    )
+    assert (
+        entity_state(hass, Platform.NUMBER, f"{MAGICAIR}_min_speed_set")
+        == STATE_UNAVAILABLE
+    )
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -213,7 +215,7 @@ async def test_stations_of_a_room_share_settings(hass: HomeAssistant) -> None:
     """A speed limit set on one station shows on every station of the room."""
     await _set(hass, f"{MAGICAIR}_min_speed_set", 2)
 
-    assert _state(hass, f"{MODULE_CO2}_min_speed_set") == "2"
+    assert entity_state(hass, Platform.NUMBER, f"{MODULE_CO2}_min_speed_set") == "2"
 
 
 @pytest.mark.parametrize("account", [pytest.param(_with_cottage(), id="cottage")])
@@ -234,9 +236,9 @@ async def test_pid_numbers(
 ) -> None:
     """A breezer with PID shows its PID settings; one without PID has none."""
     assert [
-        _state(hass, f"{BREEZER_4S}_min_speed_set"),
-        _state(hass, f"{BREEZER_4S}_max_speed_set"),
-        _state(hass, f"{BREEZER_4S}_external_target_co2"),
+        entity_state(hass, Platform.NUMBER, f"{BREEZER_4S}_min_speed_set"),
+        entity_state(hass, Platform.NUMBER, f"{BREEZER_4S}_max_speed_set"),
+        entity_state(hass, Platform.NUMBER, f"{BREEZER_4S}_external_target_co2"),
     ] == ["1", "6", "800"]
     assert (
         entity_registry.async_get_entity_id(
@@ -269,7 +271,7 @@ async def test_set_pid_setting(
     await _set(hass, unique_id, value)
 
     assert init_integration.options[CONF_PID_BREEZERS][BREEZER_4S][key] == value
-    assert _state(hass, unique_id) == str(value)
+    assert entity_state(hass, Platform.NUMBER, unique_id) == str(value)
     assert cloud.calls == []
     assert cloud.refreshes == 0
 
@@ -285,7 +287,7 @@ async def test_pid_limits_must_stay_ordered(hass: HomeAssistant) -> None:
         await _set(hass, f"{BREEZER_4S}_min_speed_set", 4)
 
     assert exc_info.value.translation_key == "speed_limits_invalid"
-    assert _state(hass, f"{BREEZER_4S}_min_speed_set") == "1"
+    assert entity_state(hass, Platform.NUMBER, f"{BREEZER_4S}_min_speed_set") == "1"
 
 
 @pytest.mark.parametrize(
@@ -301,7 +303,7 @@ async def test_pid_limits_must_stay_ordered(hass: HomeAssistant) -> None:
 @pytest.mark.usefixtures("init_integration")
 async def test_pid_numbers_need_no_cloud(hass: HomeAssistant) -> None:
     """PID settings stay available while the breezer is offline."""
-    assert _state(hass, f"{BREEZER_4S}_max_speed_set") == "6"
+    assert entity_state(hass, Platform.NUMBER, f"{BREEZER_4S}_max_speed_set") == "6"
 
 
 @pytest.mark.parametrize(

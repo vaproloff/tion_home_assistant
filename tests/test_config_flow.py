@@ -1122,7 +1122,6 @@ async def _to_code_step(flow: TionConfigFlow) -> None:
     await flow.async_step_captcha({CONF_CAPTCHA_TOKEN: "dD0xtoken"})
 
 
-@pytest.mark.asyncio
 async def test_user_step_shows_form() -> None:
     """The flow starts with an e-mail and password form."""
     result = await _config_flow(FakeFlowHass()).async_step_user()
@@ -1138,7 +1137,6 @@ async def test_user_step_shows_form() -> None:
     assert result["description_placeholders"] == {"docs_url": DOCS_CAPTCHA_URL}
 
 
-@pytest.mark.asyncio
 async def test_user_submit_opens_captcha_page(auths: list[FakeAuth]) -> None:
     """Credentials lead to the captcha page for this flow, on the frontend's origin."""
     hass = FakeFlowHass()
@@ -1161,7 +1159,6 @@ async def test_user_submit_opens_captcha_page(auths: list[FakeAuth]) -> None:
     assert len(auths) == 1
 
 
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("auths")
 async def test_user_submit_with_captcha_url_opens_page_there() -> None:
     """A captcha page address replaces the frontend origin and is stored."""
@@ -1197,7 +1194,6 @@ async def test_user_submit_with_captcha_url_opens_page_there() -> None:
         pytest.param({CONF_CAPTCHA_BASE_URL: ""}, id="empty"),
     ],
 )
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("auths")
 async def test_user_submit_without_captcha_url_keeps_frontend_origin(
     extra: dict[str, str],
@@ -1220,7 +1216,6 @@ async def test_user_submit_without_captcha_url_keeps_frontend_origin(
     assert CONF_CAPTCHA_BASE_URL not in result["data"]
 
 
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("auths")
 async def test_user_submit_rejects_bad_captcha_url() -> None:
     """A malformed address returns the form with a field error and the input kept."""
@@ -1238,7 +1233,6 @@ async def test_user_submit_rejects_bad_captcha_url() -> None:
     assert url_key.description == {"suggested_value": "localhost"}
 
 
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("auths")
 async def test_user_submit_aborts_when_account_configured() -> None:
     """The same account cannot be added twice."""
@@ -1250,7 +1244,6 @@ async def test_user_submit_aborts_when_account_configured() -> None:
     assert exc_info.value.reason == "already_configured"
 
 
-@pytest.mark.asyncio
 async def test_user_submit_ignores_stranded_flow_for_same_account(
     auths: list[FakeAuth],
 ) -> None:
@@ -1271,7 +1264,6 @@ async def test_user_submit_ignores_stranded_flow_for_same_account(
     assert len(auths) == 1
 
 
-@pytest.mark.asyncio
 async def test_captcha_token_requests_code(auths: list[FakeAuth]) -> None:
     """The captcha token is used at once and the flow moves to the code form."""
     flow = _config_flow(FakeFlowHass())
@@ -1291,7 +1283,6 @@ async def test_captcha_token_requests_code(auths: list[FakeAuth]) -> None:
         pytest.param((TionLoginError(LOGIN_ERROR_INVALID_AUTH),), id="failure"),
     ],
 )
-@pytest.mark.asyncio
 async def test_captcha_phase_drops_the_password(
     errors: tuple[Exception, ...], auths: list[FakeAuth]
 ) -> None:
@@ -1320,7 +1311,6 @@ async def test_captcha_phase_drops_the_password(
         pytest.param(RuntimeError("bug"), "unknown", id="unexpected"),
     ],
 )
-@pytest.mark.asyncio
 async def test_captcha_failure_returns_to_user_form_with_error(
     error: Exception, key: str, auths: list[FakeAuth]
 ) -> None:
@@ -1349,7 +1339,6 @@ async def test_captcha_failure_returns_to_user_form_with_error(
     assert url_key.description == {"suggested_value": "http://localhost"}
 
 
-@pytest.mark.asyncio
 async def test_retry_after_captcha_failure_uses_new_session(
     auths: list[FakeAuth],
 ) -> None:
@@ -1366,7 +1355,6 @@ async def test_retry_after_captcha_failure_uses_new_session(
     assert auths[0].device_key.key_id() != auths[1].device_key.key_id()
 
 
-@pytest.mark.asyncio
 async def test_code_step_creates_entry_without_password(
     auths: list[FakeAuth],
 ) -> None:
@@ -1407,7 +1395,6 @@ async def test_code_step_creates_entry_without_password(
         pytest.param(RuntimeError("bug"), "unknown", id="unexpected"),
     ],
 )
-@pytest.mark.asyncio
 async def test_code_step_error_allows_retry(
     error: Exception, key: str, auths: list[FakeAuth]
 ) -> None:
@@ -1425,7 +1412,6 @@ async def test_code_step_error_allows_retry(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
-@pytest.mark.asyncio
 async def test_code_step_aborts_when_account_configured_meanwhile(
     auths: list[FakeAuth],
 ) -> None:
@@ -1455,7 +1441,6 @@ REAUTH_FORMS = pytest.mark.parametrize(
 )
 
 
-@pytest.mark.asyncio
 async def test_code_expired_returns_to_user_form(auths: list[FakeAuth]) -> None:
     """An expired e-mail token needs a new captcha, so the flow starts over."""
     flow = _config_flow(FakeFlowHass())
@@ -1469,7 +1454,6 @@ async def test_code_expired_returns_to_user_form(auths: list[FakeAuth]) -> None:
     assert result["errors"] == {"base": "code_expired"}
 
 
-@pytest.mark.asyncio
 async def test_password_token_aborts(auths: list[FakeAuth]) -> None:
     """Accounts without a permanent password cannot log in from HA."""
     flow = _config_flow(FakeFlowHass())
@@ -1495,7 +1479,6 @@ async def test_password_token_aborts(auths: list[FakeAuth]) -> None:
     ],
 )
 @REAUTH_FORMS
-@pytest.mark.asyncio
 async def test_reauth_replaces_entry_data(
     entry_data: dict[str, Any],
     init_extra: dict[str, Any],
@@ -1529,7 +1512,6 @@ async def test_reauth_replaces_entry_data(
     assert hass.config_entries.reloaded == [REAUTH_ENTRY_ID]
 
 
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("auths")
 async def test_reauth_login_ends_the_failed_start_streak() -> None:
     """Fresh tokens start a new episode of failed starts for that entry only."""
@@ -1547,7 +1529,6 @@ async def test_reauth_login_ends_the_failed_start_streak() -> None:
     assert hass.data[DATA_START_FAILURES] == {"other": 2.0}
 
 
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("auths")
 async def test_reauth_prefills_stored_captcha_url() -> None:
     """Reauth suggests the address saved by the previous login."""
@@ -1568,7 +1549,6 @@ async def test_reauth_prefills_stored_captcha_url() -> None:
 
 
 @REAUTH_FORMS
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("auths")
 async def test_reauth_rejects_bad_captcha_url(
     init_extra: dict[str, Any], step_id: str
@@ -1595,7 +1575,6 @@ async def test_reauth_rejects_bad_captcha_url(
 
 
 @REAUTH_FORMS
-@pytest.mark.asyncio
 async def test_reauth_captcha_failure_returns_to_reauth_form(
     init_extra: dict[str, Any], step_id: str, auths: list[FakeAuth]
 ) -> None:
@@ -1616,7 +1595,6 @@ async def test_reauth_captcha_failure_returns_to_reauth_form(
 
 
 @REAUTH_FORMS
-@pytest.mark.asyncio
 async def test_reauth_code_expired_returns_to_the_same_form(
     init_extra: dict[str, Any], step_id: str, auths: list[FakeAuth]
 ) -> None:
@@ -1635,7 +1613,6 @@ async def test_reauth_code_expired_returns_to_the_same_form(
     assert result["errors"] == {"base": "code_expired"}
 
 
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("auths")
 async def test_reauth_aborts_on_account_mismatch() -> None:
     """An entry whose unique id is not this e-mail's is not overwritten."""

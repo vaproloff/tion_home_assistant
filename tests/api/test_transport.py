@@ -117,7 +117,6 @@ def test_unframe_rejects_malformed_body(body: bytes) -> None:
         unframe(body)
 
 
-@pytest.mark.asyncio
 async def test_call_posts_framed_request_with_headers() -> None:
     """The request goes to service/method with gRPC-Web headers and our SSL."""
     session = FakeSession(_ok())
@@ -138,7 +137,6 @@ async def test_call_posts_framed_request_with_headers() -> None:
     }
 
 
-@pytest.mark.asyncio
 async def test_call_without_token_sends_no_authorization() -> None:
     """Login calls are anonymous."""
     session = FakeSession(_ok())
@@ -148,7 +146,6 @@ async def test_call_without_token_sends_no_authorization() -> None:
     assert "authorization" not in session.calls[0].headers
 
 
-@pytest.mark.asyncio
 async def test_call_sends_location_id_header() -> None:
     """A location-scoped call carries the location UUID as a lowercase string."""
     session = FakeSession(_ok())
@@ -163,7 +160,6 @@ async def test_call_sends_location_id_header() -> None:
     )
 
 
-@pytest.mark.asyncio
 async def test_call_without_location_id_sends_no_header() -> None:
     """Calls that are not location-scoped send no locationid header."""
     session = FakeSession(_ok())
@@ -173,7 +169,6 @@ async def test_call_without_location_id_sends_no_header() -> None:
     assert "locationid" not in session.calls[0].headers
 
 
-@pytest.mark.asyncio
 async def test_trailers_only_status_in_headers() -> None:
     """An error sent as headers only (empty body) is still recognized."""
     response = FakeResponse(
@@ -221,7 +216,6 @@ async def test_trailers_only_status_in_headers() -> None:
         ),
     ],
 )
-@pytest.mark.asyncio
 async def test_call_normalizes_errors(
     response: FakeResponse, error: type[Exception]
 ) -> None:
@@ -241,7 +235,6 @@ async def test_call_normalizes_errors(
         pytest.param(FakeResponse(403, b""), None, id="http_403"),
     ],
 )
-@pytest.mark.asyncio
 async def test_api_error_carries_grpc_status(
     response: FakeResponse, expected_status: int | None
 ) -> None:
@@ -259,7 +252,6 @@ async def test_api_error_carries_grpc_status(
         pytest.param(TimeoutError(), id="timeout"),
     ],
 )
-@pytest.mark.asyncio
 async def test_network_failures_are_connection_errors(exc: Exception) -> None:
     """Transport-level failures (incl. TLS) are connection errors."""
     with pytest.raises(TionConnectionError):
@@ -282,7 +274,6 @@ async def test_network_failures_are_connection_errors(exc: Exception) -> None:
         ),
     ],
 )
-@pytest.mark.asyncio
 async def test_server_time_offset_from_headers(
     headers: dict[str, str], offset: float
 ) -> None:
@@ -295,7 +286,6 @@ async def test_server_time_offset_from_headers(
     assert client.server_time() == pytest.approx(NOW + offset)
 
 
-@pytest.mark.asyncio
 async def test_malformed_time_headers_keep_previous_offset() -> None:
     """Unparseable clock headers never break the call or reset the offset."""
     client = TionTransport(
@@ -309,7 +299,6 @@ async def test_malformed_time_headers_keep_previous_offset() -> None:
     assert client.server_time_offset == 7.0
 
 
-@pytest.mark.asyncio
 async def test_server_time_is_read_from_error_responses_too() -> None:
     """A rejected call still re-syncs the clock (RenewAccess retry relies on it)."""
     response = FakeResponse(

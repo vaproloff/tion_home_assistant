@@ -8,7 +8,6 @@ from typing import Any
 from aiohttp import web
 from aiohttp.test_utils import TestClient
 import pytest
-import pytest_asyncio
 
 from custom_components.tion.captcha_view import (
     CAPTCHA_SITEKEY,
@@ -81,7 +80,7 @@ def hass() -> FakeHass:
     return FakeHass({FLOW_ID: _tion_flow()})
 
 
-@pytest_asyncio.fixture
+@pytest.fixture
 async def client(hass: FakeHass, aiohttp_client: Callable[..., Any]) -> TestClient:
     """Serve the captcha view on a test server."""
     app = web.Application()
@@ -90,7 +89,6 @@ async def client(hass: FakeHass, aiohttp_client: Callable[..., Any]) -> TestClie
     return await aiohttp_client(app)
 
 
-@pytest.mark.asyncio
 async def test_get_serves_page_with_sitekey_and_post_url(client: TestClient) -> None:
     """The page embeds the sitekey and posts back to its own flow URL."""
     response = await client.get(captcha_url(FLOW_ID))
@@ -104,7 +102,6 @@ async def test_get_serves_page_with_sitekey_and_post_url(client: TestClient) -> 
     assert "smartcaptcha.cloud.yandex.ru/captcha.js" in page
 
 
-@pytest.mark.asyncio
 async def test_page_served_for_localhost_host_header(client: TestClient) -> None:
     """Through a port forward the page arrives with Host: localhost and is served."""
     response = await client.get(captcha_url(FLOW_ID), headers={"Host": "localhost"})
@@ -113,7 +110,6 @@ async def test_page_served_for_localhost_host_header(client: TestClient) -> None
     assert f'const SITEKEY = "{CAPTCHA_SITEKEY}";' in await response.text()
 
 
-@pytest.mark.asyncio
 async def test_post_token_resumes_flow(hass: FakeHass, client: TestClient) -> None:
     """POSTing the token configures the flow with it."""
     response = await client.post(captcha_url(FLOW_ID), json={"token": "dD0xtoken"})
@@ -124,7 +120,6 @@ async def test_post_token_resumes_flow(hass: FakeHass, client: TestClient) -> No
     ]
 
 
-@pytest.mark.asyncio
 async def test_second_post_is_rejected(hass: FakeHass, client: TestClient) -> None:
     """Once the flow left the captcha step the URL stops accepting tokens."""
     await client.post(captcha_url(FLOW_ID), json={"token": "first"})
@@ -147,7 +142,6 @@ async def test_second_post_is_rejected(hass: FakeHass, client: TestClient) -> No
     ],
 )
 @pytest.mark.parametrize("method", ["get", "post"])
-@pytest.mark.asyncio
 async def test_only_tion_flows_at_captcha_step_are_served(
     flows: dict[str, dict[str, Any]],
     method: str,
@@ -179,7 +173,6 @@ async def test_only_tion_flows_at_captcha_step_are_served(
         pytest.param(b'{"token": "' + b"a" * 4097 + b'"}', id="oversized_token"),
     ],
 )
-@pytest.mark.asyncio
 async def test_bad_post_body_is_rejected(
     body: bytes, hass: FakeHass, client: TestClient
 ) -> None:
@@ -194,7 +187,6 @@ async def test_bad_post_body_is_rejected(
     assert hass.config_entries.flow.configured == []
 
 
-@pytest.mark.asyncio
 async def test_flow_gone_during_configure_is_404(
     hass: FakeHass, client: TestClient
 ) -> None:
@@ -210,7 +202,6 @@ async def test_flow_gone_during_configure_is_404(
     assert response.status == 404
 
 
-@pytest.mark.asyncio
 async def test_concurrent_post_is_rejected(hass: FakeHass, client: TestClient) -> None:
     """A second POST arriving while the first is configuring gets 404."""
     configure_event = asyncio.Event()

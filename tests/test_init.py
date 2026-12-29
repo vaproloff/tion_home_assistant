@@ -10,9 +10,9 @@ from unittest.mock import AsyncMock, patch
 from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.typing import MockHAClientWebSocket, WebSocketGenerator
 from syrupy.assertion import SnapshotAssertion
 
-from custom_components.tion import async_remove_config_entry_device
 from custom_components.tion.api import (
     TionAccount,
     TionApiError,
@@ -32,21 +32,27 @@ from custom_components.tion.const import (
     REAUTH_STEP_STALE,
 )
 from custom_components.tion.coordinator import TionCoordinator
-from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
-    area_registry as ar,
     device_registry as dr,
     entity_registry as er,
     issue_registry as ir,
 )
+from homeassistant.setup import async_setup_component
 
-from .common import EMAIL, ENTRY_DATA, pid_options, setup_entry  # noqa: TID251
+from .common import (  # noqa: TID251
+    EMAIL,
+    ENTRY_DATA,
+    pid_options,
+    reauth_started,
+    reauth_steps,
+    setup_entry,
+)
 from .fake_cloud import (  # noqa: TID251
     BREEZER_4S,
     BREEZER_O2,
-    CLEVER,
     MAGICAIR,
     FakeAuth,
     FakeTionCloud,
@@ -74,22 +80,6 @@ def _without(account: TionAccount, device_id: str) -> TionAccount:
     location = account.locations[0]
     devices = tuple(item for item in location.devices if item.id != device_id)
     return replace(account, locations=(replace(location, devices=devices),))
-
-
-def _reauth_started(hass: HomeAssistant) -> bool:
-    return any(
-        flow["context"]["source"] == SOURCE_REAUTH
-        for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN)
-    )
-
-
-def _reauth_steps(hass: HomeAssistant) -> list[str]:
-    return [
-        flow["step_id"]
-        for flow in hass.config_entries.flow.async_progress_by_handler(
-            DOMAIN, match_context={"source": SOURCE_REAUTH}
-        )
-    ]
 
 
 async def test_setup_and_unload(
@@ -157,7 +147,7 @@ async def test_unusable_entry_asks_to_sign_in(
     await setup_entry(hass, entry, cloud, auth)
 
     assert entry.state is ConfigEntryState.SETUP_ERROR
-    assert _reauth_started(hass)
+    assert reauth_started(hass)
 
 
 @pytest.mark.parametrize(
@@ -192,7 +182,7 @@ async def test_start_errors(
     await setup_entry(hass, config_entry, cloud, auth)
 
     assert config_entry.state is state
-    assert _reauth_started(hass) is reauth
+    assert reauth_started(hass) is reauth
     assert auth.listeners == []
 
 
@@ -220,14 +210,14 @@ async def test_start_failures_open_reauth_after_an_hour(
         await hass.config_entries.async_setup(config_entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
         assert config_entry.state is ConfigEntryState.SETUP_RETRY
-        assert not _reauth_started(hass)
+        assert not reauth_started(hass)
 
         freezer.tick(timedelta(seconds=RENEW_STALE_AFTER))
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
 
         assert config_entry.state is ConfigEntryState.SETUP_RETRY
-        assert _reauth_steps(hass) == [REAUTH_STEP_STALE]
+        assert reauth_steps(hass) == [REAUTH_STEP_STALE]
 
         cloud.start_error = None
         freezer.tick(timedelta(minutes=10))
@@ -235,7 +225,7 @@ async def test_start_failures_open_reauth_after_an_hour(
         await hass.async_block_till_done(wait_background_tasks=True)
 
     assert config_entry.state is ConfigEntryState.LOADED
-    assert not _reauth_started(hass)
+    assert not reauth_started(hass)
 
 
 async def test_auth_failure_at_start_resets_the_failure_record(
@@ -260,7 +250,7 @@ async def test_auth_failure_at_start_resets_the_failure_record(
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
         assert config_entry.state is ConfigEntryState.SETUP_ERROR
-        assert _reauth_started(hass)
+        assert reauth_started(hass)
 
         cloud.start_error = TionConnectionError("down")
         freezer.tick(timedelta(seconds=RENEW_STALE_AFTER))
@@ -268,7 +258,7 @@ async def test_auth_failure_at_start_resets_the_failure_record(
         await hass.async_block_till_done(wait_background_tasks=True)
 
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
-    assert not _reauth_started(hass)
+    assert not reauth_started(hass)
 
 
 async def test_auth_failure_at_start_replaces_the_outage_form(
@@ -289,7 +279,7 @@ async def test_auth_failure_at_start_replaces_the_outage_form(
         freezer.tick(timedelta(seconds=RENEW_STALE_AFTER))
         async_fire_time_changed(hass)
         await hass.async_block_till_done(wait_background_tasks=True)
-        assert _reauth_steps(hass) == [REAUTH_STEP_STALE]
+        assert reauth_steps(hass) == [REAUTH_STEP_STALE]
 
         cloud.start_error = TionAuthError("dead")
         freezer.tick(timedelta(minutes=10))
@@ -297,7 +287,7 @@ async def test_auth_failure_at_start_replaces_the_outage_form(
         await hass.async_block_till_done(wait_background_tasks=True)
 
     assert config_entry.state is ConfigEntryState.SETUP_ERROR
-    assert _reauth_steps(hass) == ["reauth_confirm"]
+    assert reauth_steps(hass) == ["reauth_confirm"]
 
 
 async def test_renewed_tokens_are_saved_without_reload(
@@ -327,7 +317,7 @@ async def test_background_auth_error_asks_to_sign_in(
     cloud.push(cloud.account)
     await hass.async_block_till_done()
 
-    assert _reauth_started(hass)
+    assert reauth_started(hass)
 
 
 @pytest.mark.usefixtures("init_integration")
@@ -335,19 +325,12 @@ async def test_device_registry(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
-    area_registry: ar.AreaRegistry,
     snapshot: SnapshotAssertion,
 ) -> None:
     """Supported devices are registered with their model and room."""
     devices = dr.async_entries_for_config_entry(device_registry, config_entry.entry_id)
 
     assert sorted(devices, key=lambda device: device.name or "") == snapshot
-    assert _device(device_registry, config_entry, CLEVER) is None
-    bedroom_breezer = _device(device_registry, config_entry, BREEZER_4S)
-    kitchen_breezer = _device(device_registry, config_entry, BREEZER_O2)
-    assert bedroom_breezer is not None and kitchen_breezer is not None
-    assert bedroom_breezer.area_id == area_registry.async_get_area_by_name("Bedroom").id
-    assert kitchen_breezer.area_id is None
 
 
 def _via(
@@ -422,20 +405,35 @@ async def test_devices_merged_by_a_shared_mac_are_not_linked(
     assert merged is not None and merged.via_device_id is None
 
 
+async def _remove_device(client: MockHAClientWebSocket, device_id: str) -> Any:
+    await client.send_json_auto_id(
+        {"type": "config/device_registry/remove", "device_id": device_id}
+    )
+    return await client.receive_json()
+
+
 async def test_remove_only_devices_gone_from_the_account(
     hass: HomeAssistant,
     init_integration: MockConfigEntry,
     cloud: FakeTionCloud,
     device_registry: dr.DeviceRegistry,
+    hass_ws_client: WebSocketGenerator,
 ) -> None:
     """A device can be removed once the account no longer has it."""
+    assert await async_setup_component(hass, "config", {})
+    client = await hass_ws_client(hass)
     device = _device(device_registry, init_integration, BREEZER_O2)
     assert device is not None
 
-    assert not await async_remove_config_entry_device(hass, init_integration, device)
+    response = await _remove_device(client, device.id)
+    assert not response["success"]
+    assert "rejected by integration" in response["error"]["message"]
+    assert device_registry.async_get(device.id) is not None
 
     cloud.push(replace_device(cloud.account, BREEZER_O2, id="GONE000001"))
-    assert await async_remove_config_entry_device(hass, init_integration, device)
+    response = await _remove_device(client, device.id)
+    assert response["success"]
+    assert device_registry.async_get(device.id) is None
 
 
 @pytest.mark.parametrize(
@@ -463,6 +461,7 @@ async def test_device_is_kept_while_entry_is_not_loaded(
     identifiers: set[tuple[str, str]],
     error: Exception,
     state: ConfigEntryState,
+    hass_ws_client: WebSocketGenerator,
 ) -> None:
     """Without a running entry the account is unknown, so nothing is removable."""
     cloud.start_error = error
@@ -471,8 +470,14 @@ async def test_device_is_kept_while_entry_is_not_loaded(
     device = device_registry.async_get_or_create(
         config_entry_id=config_entry.entry_id, identifiers=identifiers
     )
+    assert await async_setup_component(hass, "config", {})
+    client = await hass_ws_client(hass)
 
-    assert not await async_remove_config_entry_device(hass, config_entry, device)
+    response = await _remove_device(client, device.id)
+
+    assert not response["success"]
+    assert "rejected by integration" in response["error"]["message"]
+    assert device_registry.async_get(device.id) is not None
 
 
 PID_NUMBERS_4S = {f"{BREEZER_4S}_{key}" for key in PID_NUMBER_KEYS}

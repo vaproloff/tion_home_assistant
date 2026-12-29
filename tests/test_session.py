@@ -42,7 +42,6 @@ def shared_session(monkeypatch: pytest.MonkeyPatch) -> ClientSession:
     return fake
 
 
-@pytest.mark.asyncio
 async def test_create_transport_uses_shared_session(
     shared_session: ClientSession,
 ) -> None:
@@ -57,7 +56,6 @@ async def test_create_transport_uses_shared_session(
     assert hass.executor_jobs == [create_ssl_context]
 
 
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("shared_session")
 async def test_create_auth_binds_key_and_tokens() -> None:
     """The session helper builds a TionAuth for the given key and tokens."""
@@ -82,7 +80,6 @@ class RecordingCloud:
         self.create_task = create_task
 
 
-@pytest.mark.asyncio
 async def test_create_cloud_binds_session_and_task_factory(
     monkeypatch: pytest.MonkeyPatch, shared_session: ClientSession
 ) -> None:
