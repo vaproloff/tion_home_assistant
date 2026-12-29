@@ -114,3 +114,14 @@ class TionAccount:
             ),
             None,
         )
+
+    def location_of_room(self, room_id: UUID) -> Location | None:
+        """Return the location the room belongs to."""
+        return next(
+            (
+                location
+                for location in self.locations
+                if any(room.id == room_id for room in location.rooms)
+            ),
+            None,
+        )

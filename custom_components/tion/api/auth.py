@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 import hashlib
 import logging
 import re
@@ -212,19 +213,9 @@ class TionAuth:
         return self._tokens
 
     @property
-    def access_token(self) -> str | None:
-        """Return the current access token, if logged in."""
-        return self._tokens.access_token if self._tokens else None
-
-    @property
     def renew_error(self) -> TionAuthError | None:
         """Return the remembered RenewAccess refusal or failure streak, if any."""
         return self._renew_error or self._stale_error
-
-    @property
-    def renew_failing_since(self) -> float | None:
-        """Return the server time of the first failure of the current streak."""
-        return self._renew_failing_since
 
     def add_update_listener(
         self, listener: Callable[[TionTokens], None]
@@ -345,7 +336,8 @@ class TionAuth:
             self._renew_error is not None
             and self._transport.server_time() < self._renew_retry_at
         ):
-            raise self._renew_error
+            # Each raise of the same object would add its frames to the traceback.
+            raise self._renew_error.with_traceback(None)
         try:
             renewed = await self._async_renew_once(tokens)
         except TionError as err:
@@ -376,9 +368,10 @@ class TionAuth:
         if (err := response.get_message(2)) is None:
             raise TionApiError("RenewAccess: empty response")
         code, message = _error(err)
-        _LOGGER.debug("RenewAccess rejected (%s): %s", code, message)
         if code in _RENEW_TERMINAL_ERRORS:
+            _LOGGER.debug("RenewAccess rejected (%s): %s", code, message)
             raise TionAuthError(f"RenewAccess rejected ({code}): {message}")
+        _LOGGER.debug("RenewAccess failed (%s): %s", code, message)
         raise TionApiError(f"RenewAccess failed ({code}): {message}")
 
     def _note_renew_failure(self, err: TionError) -> None:
@@ -393,9 +386,10 @@ class TionAuth:
             self._stale_error is None
             and now - self._renew_failing_since >= RENEW_STALE_AFTER
         ):
+            since = datetime.fromtimestamp(self._renew_failing_since, UTC)
             self._stale_error = TionAuthStaleError(
-                f"RenewAccess has been failing since {self._renew_failing_since:.0f}: "
-                f"{err}"
+                "RenewAccess has been failing since "
+                f"{since.isoformat(timespec='seconds')}: {err}"
             )
 
     async def _async_call_renew(self, tokens: TionTokens) -> ProtoMessage:

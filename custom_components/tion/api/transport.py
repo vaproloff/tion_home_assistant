@@ -116,7 +116,7 @@ class TionTransport:
         self._session = session
         self._ssl_context = ssl_context
         self._base_url = base_url
-        self.server_time_offset = 0.0
+        self._server_time_offset = 0.0
 
     @property
     def session(self) -> ClientSession:
@@ -130,7 +130,7 @@ class TionTransport:
 
     def server_time(self) -> float:
         """Return the current Unix time on the server's clock."""
-        return time.time() + self.server_time_offset
+        return time.time() + self._server_time_offset
 
     async def async_call(
         self,
@@ -200,7 +200,7 @@ class TionTransport:
 
     def _update_server_time(self, headers: Mapping[str, str]) -> None:
         if (server_time := _server_time(headers)) is not None:
-            self.server_time_offset = server_time - time.time()
+            self._server_time_offset = server_time - time.time()
 
 
 def _server_time(headers: Mapping[str, str]) -> float | None:
@@ -209,6 +209,6 @@ def _server_time(headers: Mapping[str, str]) -> float | None:
         with contextlib.suppress(ValueError):
             return int(server_ms) / 1000
     if (date := headers.get("Date")) is not None:
-        with contextlib.suppress(TypeError, ValueError):
+        with contextlib.suppress(ValueError):
             return parsedate_to_datetime(date).timestamp()
     return None

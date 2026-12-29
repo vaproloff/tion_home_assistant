@@ -5,6 +5,7 @@ import base64
 from collections.abc import Callable
 import hashlib
 import logging
+import traceback
 from types import SimpleNamespace
 
 from cryptography.hazmat.primitives import hashes
@@ -154,7 +155,6 @@ async def test_login_chain_sends_linked_verifiers_and_registers_key() -> None:
         refresh_expires_at=NOW + REFRESH_TTL,
     )
     assert auth.tokens == tokens
-    assert auth.access_token == "access-2"
     assert seen == [tokens]
 
 
@@ -454,6 +454,22 @@ async def test_terminal_renew_error_is_remembered_until_interval() -> None:
     assert len(transport.calls) == 2
 
 
+async def test_remembered_refusal_keeps_its_traceback_short() -> None:
+    """Raising the remembered refusal again does not pile up traceback frames."""
+    transport = ScriptedTransport(error_response(1, "nope"))
+    auth = TionAuth(transport, TionDeviceKey.generate(), _tokens(access_expires_in=0))
+    depths: list[int] = []
+
+    for _ in range(3):
+        with pytest.raises(TionAuthError) as err:
+            await auth.async_ensure_valid()
+        depths.append(len(traceback.extract_tb(err.value.__traceback__)))
+
+    assert auth.renew_error is err.value
+    assert len(transport.calls) == 1
+    assert depths[2] == depths[1]
+
+
 async def test_renew_transport_auth_error_is_connection_error() -> None:
     """A 401 on the RenewAccess call itself is a server fault, not a dead session."""
     transport = ScriptedTransport(TionAuthError("RenewAccess: HTTP 401"))
@@ -486,16 +502,22 @@ async def test_not_logged_in_is_auth_error() -> None:
 
 
 @pytest.mark.parametrize(
-    ("code", "error"),
+    ("code", "error", "log"),
     [
-        pytest.param(1, TionAuthError, id="invalid_session"),
-        pytest.param(3, TionAuthError, id="replay_detected"),
-        pytest.param(4, TionAuthError, id="renew_token_error"),
-        pytest.param(0, TionApiError, id="unknown"),
+        pytest.param(
+            1, TionAuthError, "RenewAccess rejected (1): nope", id="invalid_session"
+        ),
+        pytest.param(
+            3, TionAuthError, "RenewAccess rejected (3): nope", id="replay_detected"
+        ),
+        pytest.param(
+            4, TionAuthError, "RenewAccess rejected (4): nope", id="renew_token_error"
+        ),
+        pytest.param(0, TionApiError, "RenewAccess failed (0): nope", id="unknown"),
     ],
 )
 async def test_renew_rejections(
-    code: int, error: type[Exception], caplog: pytest.LogCaptureFixture
+    code: int, error: type[Exception], log: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Terminal renew errors demand a new login; others are API errors."""
     caplog.set_level(logging.DEBUG)
@@ -507,7 +529,7 @@ async def test_renew_rejections(
 
     assert auth.tokens == _tokens()
     assert len(transport.calls) == 1
-    assert "nope" in caplog.text
+    assert log in caplog.messages
 
 
 async def test_invalid_device_proof_retried_once_with_resynced_clock() -> None:
@@ -616,17 +638,19 @@ async def test_other_api_errors_on_renew_start_a_streak_only() -> None:
     """Any other API error is retried and merely starts the failure streak."""
     transport = ScriptedTransport(
         TionApiError("RenewAccess: grpc-status 2 UNKNOWN", grpc_status=2),
-        TOKEN_RESPONSE,
+        TionApiError("RenewAccess: grpc-status 2 UNKNOWN", grpc_status=2),
     )
     auth = TionAuth(transport, TionDeviceKey.generate(), _tokens())
 
     with pytest.raises(TionApiError):
         await auth.async_renew_access()
     assert auth.renew_error is None
-    assert auth.renew_failing_since == NOW
 
-    assert (await auth.async_renew_access()).access_token == "access-2"
-    assert auth.renew_failing_since is None
+    transport.now = NOW + RENEW_STALE_AFTER
+    with pytest.raises(TionApiError):
+        await auth.async_renew_access()
+
+    assert isinstance(auth.renew_error, TionAuthStaleError)
     assert len(transport.calls) == 2
 
 
@@ -637,6 +661,7 @@ async def test_renew_failure_streak_becomes_auth_error_after_stale_interval() ->
         TionConnectionError("down"),
         TionConnectionError("down"),
         TOKEN_RESPONSE,
+        TionConnectionError("down"),
     )
     auth = TionAuth(transport, TionDeviceKey.generate(), _tokens())
 
@@ -653,14 +678,20 @@ async def test_renew_failure_streak_becomes_auth_error_after_stale_interval() ->
     with pytest.raises(TionConnectionError):
         await auth.async_renew_access()
     assert isinstance(auth.renew_error, TionAuthStaleError)
-    assert "failing since" in str(auth.renew_error)
+    assert str(auth.renew_error) == (
+        "RenewAccess has been failing since 2026-09-21T14:13:20+00:00: down"
+    )
 
     tokens = await auth.async_renew_access()
 
     assert tokens.access_token == "access-2"
     assert auth.renew_error is None
-    assert auth.renew_failing_since is None
-    assert len(transport.calls) == 4
+
+    # The success ended the streak, so this failure starts a new one.
+    with pytest.raises(TionConnectionError):
+        await auth.async_renew_access()
+    assert auth.renew_error is None
+    assert len(transport.calls) == 5
 
 
 async def test_renew_success_clears_streak_before_listeners() -> None:

@@ -1,6 +1,7 @@
 """Minimal NATS client over WebSocket, as spoken by the Tion app."""
 
 import asyncio
+from collections import deque
 from collections.abc import Callable, Coroutine
 import contextlib
 import itertools
@@ -38,7 +39,7 @@ def _default_task_factory(
 
 
 def nats_error(text: str) -> TionError:
-    """Classify a server -ERR: authorization problems need a new login."""
+    """Classify a server -ERR: authorization problems are auth errors."""
     lowered = text.lower()
     if "authorization" in lowered or "authentication" in lowered:
         return TionAuthError(f"NATS: {text}")
@@ -66,7 +67,7 @@ class NatsConnection:
         self._subscriptions: dict[str, MessageCallback] = {}
         self._sids = itertools.count(1)
         self._send_lock = asyncio.Lock()
-        self._pongs: list[asyncio.Future[None]] = []
+        self._pongs: deque[asyncio.Future[None]] = deque()
         self._handshake_error: TionError | None = None
         self._closed = False
         # Set before the tasks exist: an eager reader runs inside _start().
@@ -272,7 +273,7 @@ class NatsConnection:
             self._create_task(self._send_op("PONG"), "tion_nats_pong")
         elif op == b"PONG":
             while self._pongs:
-                if not (pong := self._pongs.pop(0)).done():
+                if not (pong := self._pongs.popleft()).done():
                     pong.set_result(None)
                     break
         elif op == b"-ERR":

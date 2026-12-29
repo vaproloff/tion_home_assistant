@@ -6,8 +6,11 @@ from collections.abc import Awaitable, Callable, Coroutine, Iterable
 from dataclasses import replace
 from functools import partial
 import logging
-from typing import Any
+import ssl
+from typing import Any, Protocol
 from uuid import UUID
+
+from aiohttp import ClientSession
 
 from .auth import RENEW_RETRY_INTERVAL, TionAuth, TionTokens
 from .datapoints import (
@@ -36,7 +39,7 @@ from .exceptions import (
     TionError,
 )
 from .model import AutoControl, AutoControlAlgorithm, Device, Location, TionAccount
-from .nats import NatsConnection, TaskFactory
+from .nats import DisconnectCallback, NatsConnection, TaskFactory
 from .profiles import METHOD_GET_PROFILES, SVC_PROFILES, DeviceProfile, decode_profiles
 from .structure import (
     EVENT_AUTO_CONTROL_CHANGED,
@@ -51,7 +54,7 @@ from .structure import (
     encode_set_auto_control,
 )
 from .transport import TionTransport
-from .views import DeviceCommand, view
+from .views import Breezer, DeviceCommand, Station, view
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -63,7 +66,21 @@ SENT_COMMANDS_KEPT = 100
 REQUESTS_KEPT = 200
 NATS_USER_PREFIX = "mapp"
 
-type Connector = Callable[..., Awaitable[NatsConnection]]
+
+class Connector(Protocol):
+    """Opens the live channel, as NatsConnection.async_connect does."""
+
+    async def __call__(
+        self,
+        session: ClientSession,
+        *,
+        user: str,
+        auth_token: str,
+        on_disconnect: DisconnectCallback,
+        ssl_context: ssl.SSLContext | bool,
+        create_task: TaskFactory | None,
+    ) -> NatsConnection:
+        """Open an authenticated connection."""
 
 
 def _default_task_factory(
@@ -272,14 +289,7 @@ class TionCloud:
             if value is not None
         }
         async with self._room_locks.setdefault(room_id, asyncio.Lock()):
-            location = next(
-                (
-                    location
-                    for location in self._account.locations
-                    if any(room.id == room_id for room in location.rooms)
-                ),
-                None,
-            )
+            location = self._account.location_of_room(room_id)
             if location is None or (room := self._account.room(room_id)) is None:
                 raise ValueError("Room is not in the account")
             if (current := room.configured_auto) is not None:
@@ -483,17 +493,16 @@ class TionCloud:
     async def _query_all(self) -> None:
         await asyncio.gather(
             *(
-                self._query(location, device)
+                self._query(location, device_view)
                 for location in self._locations
                 for device in location.devices
-                if view(device) is not None
+                if (device_view := view(device)) is not None
             )
         )
 
-    async def _query(self, location: Location, device: Device) -> None:
+    async def _query(self, location: Location, device_view: Breezer | Station) -> None:
         """Ask a device for its datapoints; silence is not an error."""
-        device_view = view(device)
-        if device_view is None or (connection := self._connection) is None:
+        if (connection := self._connection) is None:
             return
         command_id = new_command_id()
         future = asyncio.get_running_loop().create_future()
@@ -501,13 +510,13 @@ class TionCloud:
         self._remember_as_of(command_id)
         try:
             await connection.async_publish(
-                device_subject(location.sid, SERVICE_STATE, device.id),
+                device_subject(location.sid, SERVICE_STATE, device_view.id),
                 encode_state_query(device_view.query_dp_ids(), command_id),
             )
             async with asyncio.timeout(REPLY_TIMEOUT):
                 await future
         except TimeoutError:
-            _LOGGER.debug("Device %s did not answer the state query", device.id)
+            _LOGGER.debug("Device %s did not answer the state query", device_view.id)
         finally:
             self._pending_queries.pop(command_id, None)
             _discard(future)

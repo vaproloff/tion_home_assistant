@@ -273,21 +273,19 @@ async def test_server_time_offset_from_headers(
 
     await client.async_call("s", "m", b"")
 
-    assert client.server_time_offset == pytest.approx(offset)
     assert client.server_time() == pytest.approx(NOW + offset)
 
 
 async def test_malformed_time_headers_keep_previous_offset() -> None:
     """Unparseable clock headers never break the call or reset the offset."""
-    client = TionTransport(
-        FakeSession(_ok(headers={"x-server-time-ms": "x", "Date": "not a date"})),
-        SSL_CONTEXT,
-    )
-    client.server_time_offset = 7.0
+    session = FakeSession(_ok(headers={"x-server-time-ms": str(int(NOW + 7) * 1000)}))
+    client = TionTransport(session, SSL_CONTEXT)
+    await client.async_call("s", "m", b"")
+    session.result = _ok(headers={"x-server-time-ms": "x", "Date": "not a date"})
 
     await client.async_call("s", "m", b"")
 
-    assert client.server_time_offset == 7.0
+    assert client.server_time() == NOW + 7
 
 
 async def test_server_time_is_read_from_error_responses_too() -> None:
@@ -302,7 +300,7 @@ async def test_server_time_is_read_from_error_responses_too() -> None:
     with pytest.raises(TionApiError):
         await client.async_call("s", "m", b"")
 
-    assert client.server_time_offset == pytest.approx(5.0)
+    assert client.server_time() == pytest.approx(NOW + 5.0)
 
 
 def test_ssl_context_verifies_and_trusts_original_intermediate() -> None:

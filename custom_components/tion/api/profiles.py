@@ -141,10 +141,10 @@ def _decode_spec(message: ProtoMessage) -> DPSpec | None:
     if (prop := message.get_message(8)) is not None:
         return replace(
             spec,
-            minimum=prop.get_sint64(1),
-            maximum=prop.get_sint64(2),
-            step=prop.get_sint64(3),
-            scale=prop.get_sint64(4),
+            minimum=prop.get_int64(1),
+            maximum=prop.get_int64(2),
+            step=prop.get_int64(3),
+            scale=prop.get_int64(4),
             unit=prop.get_str(5),
         )
     if (prop := message.get_message(13)) is not None:
