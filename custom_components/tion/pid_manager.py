@@ -1,12 +1,12 @@
 """Local PID control of Tion breezers by a CO2 sensor of Home Assistant."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from functools import partial
 import logging
 import math
 import time
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
@@ -17,7 +17,6 @@ from .const import (
     CONF_CO2_SENSOR_ENTITY_ID,
     CONF_PID_BASE_OUTPUT,
     CONF_PID_BREEZERS,
-    CONF_PID_ENABLED,
     CONF_PID_INTERVAL,
     CONF_PID_KD,
     CONF_PID_KI,
@@ -37,6 +36,7 @@ from .const import (
     PidStatus,
 )
 from .coordinator import TionConfigEntry, TionCoordinator
+from .options import PidOptions, breezer_pid, is_pid_set_up, with_entry
 from .pid import PidCoefficients, PidController, PidOutput
 
 _LOGGER = logging.getLogger(__name__)
@@ -51,13 +51,6 @@ def breezer_speed_max(account: TionAccount, breezer_id: str) -> int:
     return FALLBACK_SPEED_MAX
 
 
-def is_pid_set_up(pid_options: Mapping[str, Any]) -> bool:
-    """Return whether PID options turn local PID on with a sensor chosen."""
-    return bool(
-        pid_options.get(CONF_PID_ENABLED) and pid_options.get(CONF_CO2_SENSOR_ENTITY_ID)
-    )
-
-
 class _StepData(NamedTuple):
     """What a PID step computes from."""
 
@@ -68,20 +61,22 @@ class _StepData(NamedTuple):
 class _BreezerPid:
     """The local PID of one breezer."""
 
-    def __init__(self, pid_options: Mapping[str, Any]) -> None:
+    def __init__(self, pid: PidOptions) -> None:
         self.controller = PidController(
             PidCoefficients(
-                kp=float(pid_options.get(CONF_PID_KP, DEFAULT_PID_KP)),
-                ki=float(pid_options.get(CONF_PID_KI, DEFAULT_PID_KI)),
-                kd=float(pid_options.get(CONF_PID_KD, DEFAULT_PID_KD)),
-                base_output=float(
-                    pid_options.get(CONF_PID_BASE_OUTPUT, DEFAULT_PID_BASE_OUTPUT)
-                ),
+                kp=pid.get(CONF_PID_KP, DEFAULT_PID_KP),
+                ki=pid.get(CONF_PID_KI, DEFAULT_PID_KI),
+                kd=pid.get(CONF_PID_KD, DEFAULT_PID_KD),
+                base_output=pid.get(CONF_PID_BASE_OUTPUT, DEFAULT_PID_BASE_OUTPUT),
             )
         )
-        self.sensor: str = pid_options[CONF_CO2_SENSOR_ENTITY_ID]
+        sensor = pid[CONF_CO2_SENSOR_ENTITY_ID]
+        if TYPE_CHECKING:
+            # Only set-up PID gets a _BreezerPid, and set-up PID has a sensor.
+            assert sensor is not None
+        self.sensor = sensor
         self.interval = timedelta(
-            seconds=int(pid_options.get(CONF_PID_INTERVAL, DEFAULT_PID_INTERVAL))
+            seconds=pid.get(CONF_PID_INTERVAL, DEFAULT_PID_INTERVAL)
         )
         self.active = False
         self.status = PidStatus.INACTIVE
@@ -102,11 +97,9 @@ class TionPidManager:
         self._entry = entry
         self._coordinator = coordinator
         self._pids = {
-            breezer_id: _BreezerPid(pid_options)
-            for breezer_id, pid_options in entry.options.get(
-                CONF_PID_BREEZERS, {}
-            ).items()
-            if is_pid_set_up(pid_options)
+            breezer_id: _BreezerPid(pid)
+            for breezer_id, pid in entry.options.get(CONF_PID_BREEZERS, {}).items()
+            if is_pid_set_up(pid)
         }
         self._stopped = False
 
@@ -167,14 +160,12 @@ class TionPidManager:
 
     def limits(self, breezer_id: str) -> tuple[int, int]:
         """Return the breezer's own PID speed limits."""
-        pid_options = self._pid_options(breezer_id)
+        pid = breezer_pid(self._entry.options, breezer_id)
         return (
-            int(pid_options.get(CONF_PID_MIN_SPEED, DEFAULT_PID_MIN_SPEED)),
-            int(
-                pid_options.get(
-                    CONF_PID_MAX_SPEED,
-                    breezer_speed_max(self._coordinator.data, breezer_id),
-                )
+            pid.get(CONF_PID_MIN_SPEED, DEFAULT_PID_MIN_SPEED),
+            pid.get(
+                CONF_PID_MAX_SPEED,
+                breezer_speed_max(self._coordinator.data, breezer_id),
             ),
         )
 
@@ -193,21 +184,18 @@ class TionPidManager:
         speed_max: int | None = None,
     ) -> None:
         """Save new own PID speed limits and step with them."""
-        changes = {
-            key: value
-            for key, value in (
-                (CONF_PID_MIN_SPEED, speed_min),
-                (CONF_PID_MAX_SPEED, speed_max),
-            )
-            if value is not None
-        }
+        changes: PidOptions = {}
+        if speed_min is not None:
+            changes[CONF_PID_MIN_SPEED] = speed_min
+        if speed_max is not None:
+            changes[CONF_PID_MAX_SPEED] = speed_max
         self._save(breezer_id, changes)
         self._step_if_active(breezer_id)
 
     def target(self, breezer_id: str) -> int:
         """Return the CO2 level the breezer's PID aims at, ppm."""
-        return int(
-            self._pid_options(breezer_id).get(CONF_PID_TARGET_CO2, DEFAULT_TARGET_CO2)
+        return breezer_pid(self._entry.options, breezer_id).get(
+            CONF_PID_TARGET_CO2, DEFAULT_TARGET_CO2
         )
 
     def set_target(self, breezer_id: str, value: int) -> None:
@@ -325,15 +313,12 @@ class TionPidManager:
         device_view = view(device) if device is not None else None
         return device_view if isinstance(device_view, Breezer) else None
 
-    def _pid_options(self, breezer_id: str) -> Mapping[str, Any]:
-        return self._entry.options.get(CONF_PID_BREEZERS, {}).get(breezer_id, {})
-
-    def _save(self, breezer_id: str, changes: Mapping[str, Any]) -> None:
-        options = dict(self._entry.options)
-        pid_breezers = dict(options.get(CONF_PID_BREEZERS, {}))
-        pid_breezers[breezer_id] = {**pid_breezers.get(breezer_id, {}), **changes}
+    def _save(self, breezer_id: str, changes: PidOptions) -> None:
+        options = self._entry.options
+        pid: PidOptions = {**breezer_pid(options, breezer_id), **changes}
         self._hass.config_entries.async_update_entry(
-            self._entry, options={**options, CONF_PID_BREEZERS: pid_breezers}
+            self._entry,
+            options=with_entry(options, CONF_PID_BREEZERS, breezer_id, pid),
         )
 
     @staticmethod

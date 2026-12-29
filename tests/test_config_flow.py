@@ -27,9 +27,8 @@ from custom_components.tion.api.auth import (
 from custom_components.tion.api.device_key import TionDeviceKey
 from custom_components.tion.api.exceptions import TionApiError, TionConnectionError
 from custom_components.tion.captcha_view import captcha_url
-from custom_components.tion.config_flow import CONF_PRESET_NAME
+from custom_components.tion.config_flow import CONF_BREEZER_ID, CONF_PRESET_NAME
 from custom_components.tion.const import (
-    CONF_BREEZER_GUID,
     CONF_CAPTCHA_BASE_URL,
     CONF_CAPTCHA_TOKEN,
     CONF_CO2_SENSOR_ENTITY_ID,
@@ -86,8 +85,8 @@ from .fake_cloud import (  # noqa: TID251
     set_values,
 )
 
-BREEZER_GUID = BREEZER_4S
-SECOND_BREEZER_GUID = BREEZER_3S
+BREEZER_ID = BREEZER_4S
+SECOND_BREEZER_ID = BREEZER_3S
 SENSOR_ENTITY_ID = "sensor.external_co2"
 
 
@@ -101,7 +100,7 @@ def _preset_options() -> dict[str, Any]:
     """Return fake preset options for one breezer."""
     return {
         CONF_PRESETS: {
-            BREEZER_GUID: {
+            BREEZER_ID: {
                 "boost": {
                     CONF_PRESET_TYPE: TionPresetType.LOCAL_PID.value,
                     CONF_PRESET_MIN_SPEED: 4,
@@ -116,7 +115,7 @@ def _pid_options(*, enabled: bool = True) -> dict[str, Any]:
     """Return fake local PID options."""
     return {
         CONF_PID_BREEZERS: {
-            BREEZER_GUID: {
+            BREEZER_ID: {
                 CONF_PID_ENABLED: enabled,
                 CONF_CO2_SENSOR_ENTITY_ID: SENSOR_ENTITY_ID,
                 CONF_PID_BASE_OUTPUT: 20.0,
@@ -124,7 +123,7 @@ def _pid_options(*, enabled: bool = True) -> dict[str, Any]:
                 CONF_PID_KI: 0.002,
                 CONF_PID_KD: 0.0,
             },
-            SECOND_BREEZER_GUID: {
+            SECOND_BREEZER_ID: {
                 CONF_PID_ENABLED: enabled,
                 CONF_CO2_SENSOR_ENTITY_ID: "sensor.second_co2",
                 CONF_PID_BASE_OUTPUT: 15.0,
@@ -139,7 +138,7 @@ def _pid_options(*, enabled: bool = True) -> dict[str, Any]:
 def _pid_options_with_entity_settings(min_speed: int) -> dict[str, Any]:
     """Return PID options with the values the number entities edit."""
     options = _pid_options()
-    options[CONF_PID_BREEZERS][BREEZER_GUID] |= {
+    options[CONF_PID_BREEZERS][BREEZER_ID] |= {
         CONF_PID_MIN_SPEED: min_speed,
         CONF_PID_MAX_SPEED: 4,
         CONF_PID_TARGET_CO2: 700,
@@ -157,8 +156,8 @@ def _menu(option: str) -> dict[str, str]:
     return {"next_step_id": option}
 
 
-TO_LOCAL_PID = (_menu("configure_local_pid"), {CONF_BREEZER_GUID: BREEZER_GUID})
-TO_PRESETS = (_menu("configure_presets"), {CONF_BREEZER_GUID: BREEZER_GUID})
+TO_LOCAL_PID = (_menu("configure_local_pid"), {CONF_BREEZER_ID: BREEZER_ID})
+TO_PRESETS = (_menu("configure_presets"), {CONF_BREEZER_ID: BREEZER_ID})
 SAVE = (_menu("init"), _menu("done"))
 
 
@@ -220,7 +219,7 @@ def _all_presets() -> dict[str, Any]:
     """Return options with every supported preset name taken."""
     return {
         CONF_PRESETS: {
-            BREEZER_GUID: {
+            BREEZER_ID: {
                 name: {
                     CONF_PRESET_TYPE: TionPresetType.MANUAL.value,
                     CONF_PRESET_SPEED: 2,
@@ -250,12 +249,12 @@ async def test_options_pid_form_saves_draft_and_returns_to_local_pid_menu(
         hass,
         init_integration,
         *TO_LOCAL_PID,
-        _menu("breezer"),
+        _menu("pid_settings"),
         _pid_form_input(enabled=False),
     )
     await _submit(hass, result, *SAVE)
 
-    pid_options = init_integration.options[CONF_PID_BREEZERS][BREEZER_GUID]
+    pid_options = init_integration.options[CONF_PID_BREEZERS][BREEZER_ID]
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "local_pid_menu"
     assert pid_options[CONF_PID_ENABLED] is False
@@ -268,7 +267,7 @@ async def test_options_pid_form_defaults_interval(
 ) -> None:
     """A breezer without PID settings gets the default PID interval."""
     result = await _options_flow(
-        hass, init_integration, *TO_LOCAL_PID, _menu("breezer")
+        hass, init_integration, *TO_LOCAL_PID, _menu("pid_settings")
     )
 
     assert result["data_schema"]({})[CONF_PID_INTERVAL] == 60
@@ -282,7 +281,7 @@ async def test_options_pid_form_rejects_interval_out_of_range(
 ) -> None:
     """The PID interval stays within 10 to 600 seconds."""
     result = await _options_flow(
-        hass, init_integration, *TO_LOCAL_PID, _menu("breezer")
+        hass, init_integration, *TO_LOCAL_PID, _menu("pid_settings")
     )
 
     with pytest.raises(probatio.Invalid):
@@ -297,7 +296,7 @@ async def test_options_pid_form_accepts_interval_bounds(
 ) -> None:
     """Both ends of the PID interval range are accepted."""
     result = await _options_flow(
-        hass, init_integration, *TO_LOCAL_PID, _menu("breezer")
+        hass, init_integration, *TO_LOCAL_PID, _menu("pid_settings")
     )
 
     assert (
@@ -317,15 +316,48 @@ async def test_options_pid_form_keeps_entity_settings(
         hass,
         init_integration,
         *TO_LOCAL_PID,
-        _menu("breezer"),
+        _menu("pid_settings"),
         _pid_form_input(),
         *SAVE,
     )
 
-    pid_options = init_integration.options[CONF_PID_BREEZERS][BREEZER_GUID]
+    pid_options = init_integration.options[CONF_PID_BREEZERS][BREEZER_ID]
     assert pid_options[CONF_PID_MIN_SPEED] == 2
     assert pid_options[CONF_PID_MAX_SPEED] == 4
     assert pid_options[CONF_PID_TARGET_CO2] == 700
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        pytest.param(
+            {
+                CONF_PID_BREEZERS: {
+                    BREEZER_ID: _pid_options()[CONF_PID_BREEZERS][BREEZER_ID]
+                    | {"pid_future": 1}
+                }
+            },
+            id="future",
+        )
+    ],
+)
+async def test_options_pid_form_keeps_unknown_settings(
+    hass: HomeAssistant, init_integration: MockConfigEntry
+) -> None:
+    """A guard: saving the PID form keeps settings this version does not know.
+
+    A later version may have stored them before a rollback.
+    """
+    await _options_flow(
+        hass,
+        init_integration,
+        *TO_LOCAL_PID,
+        _menu("pid_settings"),
+        _pid_form_input(),
+        *SAVE,
+    )
+
+    assert init_integration.options[CONF_PID_BREEZERS][BREEZER_ID]["pid_future"] == 1
 
 
 @pytest.mark.parametrize("options", [pytest.param(_pid_options(), id="pid")])
@@ -341,7 +373,7 @@ async def test_options_save_takes_entity_settings_changed_meanwhile(
 
     result = await _submit(hass, menu, *SAVE)
 
-    assert result["data"][CONF_PID_BREEZERS][BREEZER_GUID][CONF_PID_MIN_SPEED] == 3
+    assert result["data"][CONF_PID_BREEZERS][BREEZER_ID][CONF_PID_MIN_SPEED] == 3
 
 
 @pytest.mark.parametrize(
@@ -356,12 +388,12 @@ async def test_options_pid_removed_in_session_starts_fresh(
         init_integration,
         *TO_LOCAL_PID,
         _menu("pid_remove"),
-        _menu("breezer"),
+        _menu("pid_settings"),
         _pid_form_input(),
         *SAVE,
     )
 
-    assert CONF_PID_MIN_SPEED not in result["data"][CONF_PID_BREEZERS][BREEZER_GUID]
+    assert CONF_PID_MIN_SPEED not in result["data"][CONF_PID_BREEZERS][BREEZER_ID]
 
 
 @pytest.mark.parametrize("options", [pytest.param(_pid_options(), id="pid")])
@@ -377,9 +409,9 @@ async def test_options_local_pid_remove_selected_breezer_only(
     pid_breezers = init_integration.options[CONF_PID_BREEZERS]
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "local_pid_menu"
-    assert result["menu_options"] == ["breezer", "init"]
-    assert BREEZER_GUID not in pid_breezers
-    assert SECOND_BREEZER_GUID in pid_breezers
+    assert result["menu_options"] == ["pid_settings", "init"]
+    assert BREEZER_ID not in pid_breezers
+    assert SECOND_BREEZER_ID in pid_breezers
 
 
 @pytest.mark.parametrize(
@@ -388,7 +420,7 @@ async def test_options_local_pid_remove_selected_breezer_only(
         pytest.param(
             {
                 CONF_PID_BREEZERS: {
-                    BREEZER_GUID: _pid_options()[CONF_PID_BREEZERS][BREEZER_GUID],
+                    BREEZER_ID: _pid_options()[CONF_PID_BREEZERS][BREEZER_ID],
                 }
             },
             id="one_breezer",
@@ -443,7 +475,7 @@ async def test_options_preset_config_saves_pid_preset(
     )
     await _submit(hass, result, *SAVE)
 
-    stored = init_integration.options[CONF_PRESETS][BREEZER_GUID]["boost"]
+    stored = init_integration.options[CONF_PRESETS][BREEZER_ID]["boost"]
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "presets_menu"
     assert stored == {
@@ -499,7 +531,7 @@ async def test_options_preset_types_follow_draft_pid(
         pytest.param(
             {
                 CONF_PRESETS: {
-                    BREEZER_GUID: {
+                    BREEZER_ID: {
                         PRESET_ECO: {CONF_PRESET_TYPE: "future"},
                         PRESET_BOOST: _manual(5),
                         PRESET_SLEEP: _manual(1),
@@ -532,7 +564,7 @@ async def test_options_keep_presets_of_unknown_types(
     assert _select_options(edit, CONF_PRESET_NAME) == [PRESET_BOOST, PRESET_SLEEP]
     assert _select_options(remove, CONF_PRESET_NAME) == [PRESET_BOOST, PRESET_SLEEP]
     assert init_integration.options[CONF_PRESETS] == {
-        BREEZER_GUID: {
+        BREEZER_ID: {
             PRESET_ECO: {CONF_PRESET_TYPE: "future"},
             PRESET_BOOST: _manual(2),
         }
@@ -553,7 +585,7 @@ async def test_options_preset_config_saves_manual_preset(
     )
     await _submit(hass, result, *SAVE)
 
-    stored = init_integration.options[CONF_PRESETS][BREEZER_GUID]["boost"]
+    stored = init_integration.options[CONF_PRESETS][BREEZER_ID]["boost"]
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "presets_menu"
     assert stored == {
@@ -608,20 +640,20 @@ async def test_options_preset_remove_deletes_and_cleans_up(
         pytest.param(
             {
                 CONF_PRESETS: {
-                    BREEZER_GUID: {PRESET_ECO: _manual(2), PRESET_BOOST: _manual(5)}
+                    BREEZER_ID: {PRESET_ECO: _manual(2), PRESET_BOOST: _manual(5)}
                 }
             },
-            {BREEZER_GUID: {PRESET_BOOST: _manual(5)}},
+            {BREEZER_ID: {PRESET_BOOST: _manual(5)}},
             id="other_presets",
         ),
         pytest.param(
             {
                 CONF_PRESETS: {
-                    BREEZER_GUID: {PRESET_ECO: _manual(2)},
-                    SECOND_BREEZER_GUID: {PRESET_BOOST: _manual(5)},
+                    BREEZER_ID: {PRESET_ECO: _manual(2)},
+                    SECOND_BREEZER_ID: {PRESET_BOOST: _manual(5)},
                 }
             },
-            {SECOND_BREEZER_GUID: {PRESET_BOOST: _manual(5)}},
+            {SECOND_BREEZER_ID: {PRESET_BOOST: _manual(5)}},
             id="other_breezer",
         ),
     ],
@@ -690,15 +722,15 @@ async def test_options_final_done_saves_draft_changes(
         init_integration,
         *TO_LOCAL_PID,
         _menu("pid_remove"),
-        _menu("breezer"),
+        _menu("pid_settings"),
         _pid_form_input(sensor_entity_id="sensor.new"),
         *SAVE,
     )
 
-    pid_options = result["data"][CONF_PID_BREEZERS][BREEZER_GUID]
+    pid_options = result["data"][CONF_PID_BREEZERS][BREEZER_ID]
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert pid_options[CONF_CO2_SENSOR_ENTITY_ID] == "sensor.new"
-    assert SECOND_BREEZER_GUID in result["data"][CONF_PID_BREEZERS]
+    assert SECOND_BREEZER_ID in result["data"][CONF_PID_BREEZERS]
 
 
 @pytest.mark.parametrize("options", [pytest.param(_preset_options(), id="presets")])
@@ -719,7 +751,7 @@ async def test_options_saved_as_before(
         hass,
         init_integration,
         *TO_LOCAL_PID,
-        _menu("breezer"),
+        _menu("pid_settings"),
         {
             CONF_PID_ENABLED: True,
             CONF_CO2_SENSOR_ENTITY_ID: PID_SENSOR,
@@ -745,7 +777,7 @@ async def test_options_saved_as_before(
 
     stored = {
         "pid_breezers": {
-            BREEZER_GUID: {
+            BREEZER_ID: {
                 "pid_enabled": True,
                 "co2_sensor_entity_id": "sensor.room_co2",
                 "pid_interval": 30,
@@ -756,7 +788,7 @@ async def test_options_saved_as_before(
             }
         },
         "presets": {
-            BREEZER_GUID: {
+            BREEZER_ID: {
                 "eco": {"type": "manual", "speed": 3},
                 "sleep": {"type": "local_pid", "min_speed": 1, "max_speed": 4},
             }
@@ -783,7 +815,7 @@ async def test_options_menu_item_asks_which_breezer(
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == step_id
-    assert _select_options(result, CONF_BREEZER_GUID) == [
+    assert _select_options(result, CONF_BREEZER_ID) == [
         {"value": BREEZER_4S, "label": "Breezer 4S"},
         {"value": BREEZER_3S, "label": "Breezer 3S"},
         {"value": BREEZER_O2, "label": "Breezer O2"},
@@ -877,7 +909,7 @@ async def test_options_breezer_choice_opens_its_menu(
         hass,
         init_integration,
         _menu(f"configure_{step}"),
-        {CONF_BREEZER_GUID: SECOND_BREEZER_GUID},
+        {CONF_BREEZER_ID: SECOND_BREEZER_ID},
     )
 
     assert result["type"] is FlowResultType.MENU
@@ -888,13 +920,16 @@ async def test_options_breezer_choice_opens_its_menu(
 @pytest.mark.parametrize(
     ("options", "menu_options", "sensor"),
     [
-        pytest.param({}, ["breezer", "init"], "—", id="without_pid"),
+        pytest.param({}, ["pid_settings", "init"], "—", id="without_pid"),
         pytest.param(
-            _pid_options(enabled=False), ["breezer", "init"], "—", id="pid_disabled"
+            _pid_options(enabled=False),
+            ["pid_settings", "init"],
+            "—",
+            id="pid_disabled",
         ),
         pytest.param(
             _pid_options(),
-            ["breezer", "pid_remove", "init"],
+            ["pid_settings", "pid_remove", "init"],
             SENSOR_ENTITY_ID,
             id="with_pid",
         ),
@@ -935,7 +970,7 @@ async def test_options_local_pid_menu_names_the_sensor(
         pytest.param(
             {
                 CONF_PID_BREEZERS: {
-                    BREEZER_GUID: _pid_options()[CONF_PID_BREEZERS][BREEZER_GUID]
+                    BREEZER_ID: _pid_options()[CONF_PID_BREEZERS][BREEZER_ID]
                 }
             },
             id="first_breezer",
@@ -950,10 +985,10 @@ async def test_options_local_pid_menu_shows_the_chosen_breezer(
         hass,
         init_integration,
         _menu("configure_local_pid"),
-        {CONF_BREEZER_GUID: SECOND_BREEZER_GUID},
+        {CONF_BREEZER_ID: SECOND_BREEZER_ID},
     )
 
-    assert result["menu_options"] == ["breezer", "init"]
+    assert result["menu_options"] == ["pid_settings", "init"]
     assert result["description_placeholders"] == {
         "breezer": "Breezer 3S",
         "sensor": "—",
@@ -969,7 +1004,7 @@ async def test_options_pid_remove_shows_menu_without_pid(
         hass, init_integration, *TO_LOCAL_PID, _menu("pid_remove")
     )
 
-    assert result["menu_options"] == ["breezer", "init"]
+    assert result["menu_options"] == ["pid_settings", "init"]
     assert result["description_placeholders"]["sensor"] == "—"
 
 
@@ -982,11 +1017,11 @@ async def test_options_pid_form_opens_with_current_values(
         hass,
         init_integration,
         _menu("configure_local_pid"),
-        {CONF_BREEZER_GUID: SECOND_BREEZER_GUID},
-        _menu("breezer"),
+        {CONF_BREEZER_ID: SECOND_BREEZER_ID},
+        _menu("pid_settings"),
     )
 
-    assert result["step_id"] == "breezer"
+    assert result["step_id"] == "pid_settings"
     assert result["data_schema"]({})[CONF_PID_KP] == 0.4
 
 
@@ -999,7 +1034,7 @@ async def test_options_pid_form_requires_sensor_when_enabled(
     del form[CONF_CO2_SENSOR_ENTITY_ID]
 
     result = await _options_flow(
-        hass, init_integration, *TO_LOCAL_PID, _menu("breezer"), form
+        hass, init_integration, *TO_LOCAL_PID, _menu("pid_settings"), form
     )
 
     assert result["type"] is FlowResultType.FORM
@@ -1023,7 +1058,7 @@ async def test_options_pid_form_requires_sensor_when_enabled(
             id="all_names_taken",
         ),
         pytest.param(
-            {CONF_PRESETS: {BREEZER_GUID: {"eco": {CONF_PRESET_TYPE: "future"}}}},
+            {CONF_PRESETS: {BREEZER_ID: {"eco": {CONF_PRESET_TYPE: "future"}}}},
             ["preset_add", "init"],
             "0",
             id="only_unknown_type",
@@ -1059,7 +1094,7 @@ async def test_options_init_menu_option_shows_init_keeping_draft(
 
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "init"
-    assert BREEZER_GUID not in init_integration.options[CONF_PID_BREEZERS]
+    assert BREEZER_ID not in init_integration.options[CONF_PID_BREEZERS]
 
 
 @pytest.mark.parametrize(
@@ -1068,19 +1103,19 @@ async def test_options_init_menu_option_shows_init_keeping_draft(
         pytest.param(
             [
                 {"next_step_id": "configure_local_pid"},
-                {CONF_BREEZER_GUID: BREEZER_GUID},
+                {CONF_BREEZER_ID: BREEZER_ID},
                 {"next_step_id": "pid_remove"},
                 {"next_step_id": "init"},
                 {"next_step_id": "done"},
             ],
             1,
-            {SECOND_BREEZER_GUID},
+            {SECOND_BREEZER_ID},
             id="changed",
         ),
         pytest.param(
             [{"next_step_id": "done"}],
             0,
-            {BREEZER_GUID, SECOND_BREEZER_GUID},
+            {BREEZER_ID, SECOND_BREEZER_ID},
             id="unchanged",
         ),
     ],
@@ -1147,7 +1182,7 @@ async def test_options_preset_speed_limit(
         hass,
         init_integration,
         _menu("configure_presets"),
-        {CONF_BREEZER_GUID: breezer},
+        {CONF_BREEZER_ID: breezer},
         _menu("preset_add"),
         {CONF_PRESET_NAME: "eco", CONF_PRESET_TYPE: TionPresetType.MANUAL.value},
     )

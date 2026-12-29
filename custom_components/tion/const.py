@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 from enum import StrEnum
+from typing import Final
 
 from homeassistant.components.climate import (
     PRESET_ACTIVITY,
@@ -41,23 +42,23 @@ DOCS_CAPTCHA_URL = "https://github.com/vaproloff/tion_home_assistant/blob/master
 CONF_DEVICE_KEY = "device_key"
 CONF_DEVICE_KEY_ID = "device_key_id"
 MANUFACTURER = "Tion"
-CONF_BREEZER_GUID = "breezer_guid"
-CONF_CO2_SENSOR_ENTITY_ID = "co2_sensor_entity_id"
 CONF_PID_BREEZERS = "pid_breezers"
-CONF_PID_ENABLED = "pid_enabled"
-CONF_PID_BASE_OUTPUT = "pid_base_output"
-CONF_PID_KP = "pid_kp"
-CONF_PID_KI = "pid_ki"
-CONF_PID_KD = "pid_kd"
-CONF_PID_INTERVAL = "pid_interval"
-CONF_PID_MIN_SPEED = "pid_min_speed"
-CONF_PID_MAX_SPEED = "pid_max_speed"
-CONF_PID_TARGET_CO2 = "pid_target_co2"
 CONF_PRESETS = "presets"
-CONF_PRESET_MIN_SPEED = "min_speed"
-CONF_PRESET_MAX_SPEED = "max_speed"
-CONF_PRESET_TYPE = "type"
-CONF_PRESET_SPEED = "speed"
+# Final, so mypy reads them as the literal keys of the options' TypedDicts.
+CONF_CO2_SENSOR_ENTITY_ID: Final = "co2_sensor_entity_id"
+CONF_PID_ENABLED: Final = "pid_enabled"
+CONF_PID_BASE_OUTPUT: Final = "pid_base_output"
+CONF_PID_KP: Final = "pid_kp"
+CONF_PID_KI: Final = "pid_ki"
+CONF_PID_KD: Final = "pid_kd"
+CONF_PID_INTERVAL: Final = "pid_interval"
+CONF_PID_MIN_SPEED: Final = "pid_min_speed"
+CONF_PID_MAX_SPEED: Final = "pid_max_speed"
+CONF_PID_TARGET_CO2: Final = "pid_target_co2"
+CONF_PRESET_MIN_SPEED: Final = "min_speed"
+CONF_PRESET_MAX_SPEED: Final = "max_speed"
+CONF_PRESET_TYPE: Final = "type"
+CONF_PRESET_SPEED: Final = "speed"
 
 SUPPORTED_PRESETS: tuple[str, ...] = (
     PRESET_ECO,

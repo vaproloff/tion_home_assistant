@@ -26,7 +26,14 @@ from .const import (
     TionPresetType,
 )
 from .coordinator import TionConfigEntry
-from .pid_manager import breezer_speed_max, is_pid_set_up
+from .options import (
+    PidOptions,
+    PidPresetOptions,
+    breezer_pid,
+    is_pid_set_up,
+    with_entry,
+)
+from .pid_manager import breezer_speed_max
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -190,23 +197,19 @@ def _migrate_options(
             **pid_breezers[breezer_id],
         }
     presets, _ = _moved_keys(options.get(CONF_PRESETS, {}), moves)
-    for breezer_id, breezer_presets in list(presets.items()):
-        kept = _without_auto_presets(
-            breezer_presets,
-            pid_set_up=is_pid_set_up(pid_breezers.get(breezer_id, {})),
-            speed_max=breezer_speed_max(account, breezer_id),
-        )
-        if kept == breezer_presets:
-            continue
-        if kept:
-            presets[breezer_id] = kept
-        else:
-            del presets[breezer_id]
     for key, value in ((CONF_PID_BREEZERS, pid_breezers), (CONF_PRESETS, presets)):
         if value:
             options[key] = value
         else:
             options.pop(key, None)
+    for breezer_id, breezer_presets in presets.items():
+        kept = _without_auto_presets(
+            breezer_presets,
+            pid_set_up=is_pid_set_up(breezer_pid(options, breezer_id)),
+            speed_max=breezer_speed_max(account, breezer_id),
+        )
+        if kept != breezer_presets:
+            options = with_entry(options, CONF_PRESETS, breezer_id, kept)
     if options != entry.options:
         hass.config_entries.async_update_entry(entry, options=options)
 
@@ -224,7 +227,7 @@ def _moved_keys(
     return result, moved
 
 
-def _room_pid_limits(account: TionAccount, breezer_id: str) -> dict[str, int]:
+def _room_pid_limits(account: TionAccount, breezer_id: str) -> PidOptions:
     """Return PID limits from the breezer room's auto mode, as the old PID used."""
     device = account.device(breezer_id)
     room = account.room_of(device) if device is not None else None
@@ -251,11 +254,12 @@ def _without_auto_presets(
         max_speed = preset.get(CONF_PRESET_MAX_SPEED)
         if pid_set_up and isinstance(min_speed, int) and isinstance(max_speed, int):
             top = min(max_speed, speed_max)
-            result[name] = {
+            converted: PidPresetOptions = {
                 CONF_PRESET_TYPE: TionPresetType.LOCAL_PID.value,
                 CONF_PRESET_MIN_SPEED: min(min_speed, top),
                 CONF_PRESET_MAX_SPEED: top,
             }
+            result[name] = converted
     return result
 
 
