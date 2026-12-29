@@ -226,7 +226,7 @@ PID_MAY_TURN_OFF = pytest.mark.parametrize(
     "options", [pytest.param(pid_options(BREEZER, pid_min_speed=0), id="may_turn_off")]
 )
 # The state, the fan mode and whether PID drives the breezer.
-HELD = ("off", "local_pid", False)
+OFF_WITH_PID_HELD = ("off", "local_pid", False)
 AT_6 = ("fan_only", "6", False)
 OFF_AT_6 = ("off", "6", False)
 
@@ -264,6 +264,12 @@ async def _begin(
             return call, commands[-1]
         await asyncio.sleep(0)
     raise AssertionError("no command")
+
+
+async def _connected(broker: FakeBroker) -> None:
+    async with asyncio.timeout(1):
+        while broker.last.closed or not broker.last.subscriptions:
+            await asyncio.sleep(0)
 
 
 async def _poll(hass: HomeAssistant, broker: FakeBroker, power: DPValue) -> None:
@@ -308,7 +314,7 @@ async def _poll_with_the_old_value(hass: HomeAssistant, broker: FakeBroker) -> N
 @pytest.mark.parametrize(
     ("echo", "regime"),
     [
-        pytest.param(_report_on_our_on, HELD, id="our_command"),
+        pytest.param(_report_on_our_on, OFF_WITH_PID_HELD, id="our_command"),
         pytest.param(_report_on_the_apps_on, AT_6, id="command_of_the_app"),
         pytest.param(_poll_with_the_old_value, AT_6, id="poll"),
     ],
@@ -324,7 +330,7 @@ async def test_stale_on_after_turning_off(
     """A message that lags behind the breezer's answer neither starts PID nor ends it."""
     await _run_pid(hass)
     await _power(hass, ClimateService.TURN_OFF)
-    assert _regime(hass) == HELD
+    assert _regime(hass) == OFF_WITH_PID_HELD
     await _power(hass, ClimateService.TURN_ON)
     await _power(hass, ClimateService.TURN_OFF)
     commands = broker.last.request_ids("dpu")
@@ -335,7 +341,7 @@ async def test_stale_on_after_turning_off(
 
     broker.last.report(OFF, command_id=commands[-1])
     await _pid_interval_passes(hass)
-    assert _regime(hass) == HELD
+    assert _regime(hass) == OFF_WITH_PID_HELD
     assert broker.last.request_ids("dpu") == commands
 
 
@@ -345,7 +351,7 @@ async def test_turned_on_in_the_app(hass: HomeAssistant, broker: FakeBroker) -> 
     """The breezer leaves PID, even if its report comes after turning off here."""
     await _run_pid(hass)
     await _power(hass, ClimateService.TURN_OFF)
-    assert _regime(hass) == HELD
+    assert _regime(hass) == OFF_WITH_PID_HELD
 
     broker.last.answer(APP_COMMAND, ON)
     await _pid_interval_passes(hass)
@@ -399,7 +405,10 @@ def quick_reconnect(monkeypatch: pytest.MonkeyPatch) -> None:
 )
 @pytest.mark.parametrize(
     ("power", "regime"),
-    [pytest.param(OFF, HELD, id="obeyed"), pytest.param(ON, AT_6, id="stayed_on")],
+    [
+        pytest.param(OFF, OFF_WITH_PID_HELD, id="obeyed"),
+        pytest.param(ON, AT_6, id="stayed_on"),
+    ],
 )
 @LOCAL_PID
 @pytest.mark.usefixtures("short_replies", "quick_reconnect", "loaded_entry")
@@ -428,13 +437,7 @@ async def test_unconfirmed_off(
     assert broker.last.request_ids("dpu") == []
 
     await _power(hass, ClimateService.TURN_OFF)
-    assert _regime(hass) == HELD
-
-
-async def _connected(broker: FakeBroker) -> None:
-    async with asyncio.timeout(1):
-        while broker.last.closed or not broker.last.subscriptions:
-            await asyncio.sleep(0)
+    assert _regime(hass) == OFF_WITH_PID_HELD
 
 
 @LOCAL_PID
@@ -452,7 +455,7 @@ async def test_off_answered_without_the_new_value(
     broker.last.report(OFF, command_id=command)
     await _pid_interval_passes(hass)
 
-    assert _regime(hass) == HELD
+    assert _regime(hass) == OFF_WITH_PID_HELD
     assert broker.last.request_ids("dpu")[-1] == command
 
 
@@ -472,7 +475,7 @@ async def test_our_on_answered_after_its_timeout(
     broker.last.report(OFF)
     await hass.async_block_till_done()
 
-    assert _regime(hass) == HELD
+    assert _regime(hass) == OFF_WITH_PID_HELD
 
 
 @PID_MAY_TURN_OFF
@@ -494,7 +497,7 @@ async def test_turning_off_while_pid_turns_on(
     await call
     await _pid_interval_passes(hass)
 
-    assert _regime(hass) == HELD
+    assert _regime(hass) == OFF_WITH_PID_HELD
     assert broker.last.request_ids("dpu")[-1] == turn_off
 
 
@@ -516,7 +519,7 @@ async def test_turning_on_and_off_at_once(
     await asyncio.gather(on_call, off_call)
     await _pid_interval_passes(hass)
 
-    assert _regime(hass) == HELD
+    assert _regime(hass) == OFF_WITH_PID_HELD
 
 
 @LOCAL_PID
@@ -533,7 +536,7 @@ async def test_app_command_carried_out_before_our_off(
     await off_call
     await hass.async_block_till_done()
 
-    assert _regime(hass) == HELD
+    assert _regime(hass) == OFF_WITH_PID_HELD
 
 
 @pytest.mark.parametrize(

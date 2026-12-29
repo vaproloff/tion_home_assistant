@@ -1,14 +1,36 @@
 """Tests for Tion local PID calculation."""
 
+import pytest
+
 from custom_components.tion.pid import PidCoefficients, PidController
 
+PROPORTIONAL = PidCoefficients(kp=0.5, ki=0.0, kd=0.0)
+PROPORTIONAL_WITH_BASE = PidCoefficients(kp=0.5, ki=0.0, kd=0.0, base_output=20.0)
+INTEGRAL = PidCoefficients(kp=0.0, ki=0.01, kd=0.0)
 
-def test_pid_maps_positive_error_to_speed() -> None:
-    """Test positive CO2 error maps percent output to device speed."""
-    controller = PidController(PidCoefficients(kp=0.5, ki=0.0, kd=0.0))
 
-    output = controller.calculate(
-        source_co2=900,
+@pytest.mark.parametrize(
+    ("coefficients", "source_co2", "raw_output", "speed", "is_on"),
+    [
+        pytest.param(PROPORTIONAL, 900, 50, 3, True, id="above_target"),
+        pytest.param(PROPORTIONAL, 1000, 100, 6, True, id="clamped_to_full_speed"),
+        pytest.param(PROPORTIONAL_WITH_BASE, 800, 20, 1, True, id="base_at_target"),
+        pytest.param(
+            PROPORTIONAL_WITH_BASE, 700, -30, 0, False, id="base_overcome_below_target"
+        ),
+        pytest.param(PROPORTIONAL, 700, -50, 0, False, id="off_below_target"),
+    ],
+)
+def test_pid_output(
+    coefficients: PidCoefficients,
+    source_co2: int,
+    raw_output: float,
+    speed: int,
+    is_on: bool,
+) -> None:
+    """One step maps the CO2 error to a percent output and that to a speed."""
+    output = PidController(coefficients).calculate(
+        source_co2=source_co2,
         target_co2=800,
         speed_min=0,
         speed_max=6,
@@ -16,51 +38,38 @@ def test_pid_maps_positive_error_to_speed() -> None:
         now=0,
     )
 
-    assert output.raw_output == 50
-    assert output.speed == 3
-    assert output.is_on is True
+    assert (output.raw_output, output.speed, output.is_on) == (
+        raw_output,
+        speed,
+        is_on,
+    )
 
 
-def test_pid_clamps_percent_output_to_full_speed() -> None:
-    """Test output above 100 percent is clamped to full device speed."""
-    controller = PidController(PidCoefficients(kp=0.5, ki=0.0, kd=0.0))
-
-    output = controller.calculate(
-        source_co2=1000,
+@pytest.mark.parametrize(
+    ("source_co2", "speed_min", "speed_max", "speed"),
+    [
+        pytest.param(700, 2, 6, 2, id="raised_to_min_speed"),
+        pytest.param(1000, 0, 4, 4, id="clamped_to_max_speed"),
+    ],
+)
+def test_pid_speed_limits(
+    source_co2: int, speed_min: int, speed_max: int, speed: int
+) -> None:
+    """The speed stays within the configured limits."""
+    output = PidController(PROPORTIONAL).calculate(
+        source_co2=source_co2,
         target_co2=800,
-        speed_min=0,
-        speed_max=6,
+        speed_min=speed_min,
+        speed_max=speed_max,
         device_max_speed=6,
         now=0,
     )
 
-    assert output.raw_output == 100
-    assert output.speed == 6
-    assert output.is_on is True
-
-
-def test_pid_adds_base_output_at_target() -> None:
-    """Test base output keeps the breezer running at the target CO2."""
-    controller = PidController(
-        PidCoefficients(kp=0.5, ki=0.0, kd=0.0, base_output=20.0)
-    )
-
-    output = controller.calculate(
-        source_co2=800,
-        target_co2=800,
-        speed_min=0,
-        speed_max=6,
-        device_max_speed=6,
-        now=0,
-    )
-
-    assert output.raw_output == 20
-    assert output.speed == 1
-    assert output.is_on is True
+    assert (output.speed, output.is_on) == (speed, True)
 
 
 def test_pid_output_exposes_calculation_terms() -> None:
-    """Test PID output includes terms needed for debug logging."""
+    """The output carries the terms needed for debug logging."""
     controller = PidController(PidCoefficients(kp=0.5, ki=0.1, kd=2.0, base_output=5.0))
 
     controller.calculate(
@@ -86,81 +95,9 @@ def test_pid_output_exposes_calculation_terms() -> None:
     assert output.raw_output == 37.0
 
 
-def test_pid_base_output_can_be_overcome_below_target() -> None:
-    """Test negative error can lower output below the base output."""
-    controller = PidController(
-        PidCoefficients(kp=0.5, ki=0.0, kd=0.0, base_output=20.0)
-    )
-
-    output = controller.calculate(
-        source_co2=700,
-        target_co2=800,
-        speed_min=0,
-        speed_max=6,
-        device_max_speed=6,
-        now=0,
-    )
-
-    assert output.raw_output == -30
-    assert output.speed == 0
-    assert output.is_on is False
-
-
-def test_pid_turns_off_when_min_speed_allows_zero() -> None:
-    """Test output 0 turns the breezer off when min speed is 0."""
-    controller = PidController(PidCoefficients(kp=0.5, ki=0.0, kd=0.0))
-
-    output = controller.calculate(
-        source_co2=700,
-        target_co2=800,
-        speed_min=0,
-        speed_max=6,
-        device_max_speed=6,
-        now=0,
-    )
-
-    assert output.raw_output == -50
-    assert output.speed == 0
-    assert output.is_on is False
-
-
-def test_pid_respects_non_zero_min_speed() -> None:
-    """Test output below a non-zero minimum speed is raised to the minimum."""
-    controller = PidController(PidCoefficients(kp=0.5, ki=0.0, kd=0.0))
-
-    output = controller.calculate(
-        source_co2=700,
-        target_co2=800,
-        speed_min=2,
-        speed_max=6,
-        device_max_speed=6,
-        now=0,
-    )
-
-    assert output.speed == 2
-    assert output.is_on is True
-
-
-def test_pid_clamps_to_max_speed() -> None:
-    """Test percent output is clamped by configured max speed."""
-    controller = PidController(PidCoefficients(kp=0.5, ki=0.0, kd=0.0))
-
-    output = controller.calculate(
-        source_co2=1000,
-        target_co2=800,
-        speed_min=0,
-        speed_max=4,
-        device_max_speed=6,
-        now=0,
-    )
-
-    assert output.speed == 4
-    assert output.is_on is True
-
-
 def test_pid_reset_clears_i_output() -> None:
-    """Test reset clears accumulated integral output state."""
-    controller = PidController(PidCoefficients(kp=0.0, ki=0.01, kd=0.0))
+    """Reset clears the accumulated integral output and the last error."""
+    controller = PidController(INTEGRAL)
 
     controller.calculate(
         source_co2=810,
@@ -188,69 +125,51 @@ def test_pid_reset_clears_i_output() -> None:
     assert controller.state.last_time is None
 
 
-def test_pid_anti_windup_clamps_integral_output_at_upper_limit() -> None:
-    """Test integral output is clamped at 100 percent."""
-    controller = PidController(PidCoefficients(kp=0.0, ki=0.01, kd=0.0))
+@pytest.mark.parametrize(
+    ("source_co2", "target_co2", "speed_max", "raw_output", "speed", "i_output"),
+    [
+        pytest.param(1800, 800, 4, 100, 4, 100, id="clamped_at_100"),
+        pytest.param(0, 1000, 6, 0, 0, 0, id="floored_at_0"),
+    ],
+)
+def test_pid_anti_windup(
+    source_co2: int,
+    target_co2: int,
+    speed_max: int,
+    raw_output: float,
+    speed: int,
+    i_output: float,
+) -> None:
+    """A lasting error keeps the integral output within 0 and 100 percent."""
+    controller = PidController(INTEGRAL)
 
     controller.calculate(
-        source_co2=1800,
-        target_co2=800,
+        source_co2=source_co2,
+        target_co2=target_co2,
         speed_min=0,
-        speed_max=4,
+        speed_max=speed_max,
         device_max_speed=6,
         now=0,
     )
     controller.calculate(
-        source_co2=1800,
-        target_co2=800,
+        source_co2=source_co2,
+        target_co2=target_co2,
         speed_min=0,
-        speed_max=4,
+        speed_max=speed_max,
         device_max_speed=6,
         now=20,
     )
     output = controller.calculate(
-        source_co2=1800,
-        target_co2=800,
+        source_co2=source_co2,
+        target_co2=target_co2,
         speed_min=0,
-        speed_max=4,
+        speed_max=speed_max,
         device_max_speed=6,
         now=40,
     )
 
-    assert output.raw_output == 100
-    assert output.speed == 4
-    assert controller.state.i_output == 100
-
-
-def test_pid_anti_windup_floors_integral_output_at_zero() -> None:
-    """Test integral output never winds down below zero on sustained low CO2."""
-    controller = PidController(PidCoefficients(kp=0.0, ki=0.01, kd=0.0))
-
-    controller.calculate(
-        source_co2=0,
-        target_co2=1000,
-        speed_min=0,
-        speed_max=6,
-        device_max_speed=6,
-        now=0,
+    assert (output.raw_output, output.speed, controller.state.i_output) == (
+        raw_output,
+        speed,
+        i_output,
     )
-    controller.calculate(
-        source_co2=0,
-        target_co2=1000,
-        speed_min=0,
-        speed_max=6,
-        device_max_speed=6,
-        now=20,
-    )
-    output = controller.calculate(
-        source_co2=0,
-        target_co2=1000,
-        speed_min=0,
-        speed_max=6,
-        device_max_speed=6,
-        now=40,
-    )
-
-    assert output.raw_output == 0
-    assert output.speed == 0
-    assert controller.state.i_output == 0

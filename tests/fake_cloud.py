@@ -1,5 +1,6 @@
 """A TionCloud stand-in over a real account snapshot, for the HA layer tests."""
 
+import asyncio
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from functools import cache
@@ -277,7 +278,12 @@ class FakeAuth:
 
 
 class FakeTionCloud:
-    """Holds an account snapshot, records commands and applies them."""
+    """Holds an account snapshot, records commands and applies them.
+
+    A command or a change of the auto mode is recorded when called. Given a `hold`,
+    it waits until the event is set; then it fails with the error its method had
+    when called, or takes effect.
+    """
 
     def __init__(self, account: TionAccount | None = None) -> None:
         """Start with the default account, connected."""
@@ -286,6 +292,8 @@ class FakeTionCloud:
         self.start_error: Exception | None = None
         self.refresh_error: Exception | None = None
         self.command_error: Exception | None = None
+        self.auto_control_error: Exception | None = None
+        self.hold: asyncio.Event | None = None
         self.calls: list[tuple[str, Any]] = []
         self.refreshes = 0
         self.stopped = False
@@ -329,8 +337,10 @@ class FakeTionCloud:
     async def async_command(self, command: DeviceCommand) -> None:
         """Record the command and apply its values."""
         self.calls.append(("command", command))
-        if self.command_error is not None:
-            raise self.command_error
+        error = self.command_error
+        await self._wait_for_hold()
+        if error is not None:
+            raise error
         self.push(
             set_values(
                 self.account,
@@ -342,11 +352,17 @@ class FakeTionCloud:
     async def async_set_auto_control(self, room_id: UUID, **changes: Any) -> None:
         """Record the change and apply it to the room's auto mode."""
         self.calls.append(("auto_control", (room_id, changes)))
-        if self.command_error is not None:
-            raise self.command_error
+        error = self.auto_control_error
+        await self._wait_for_hold()
+        if error is not None:
+            raise error
         room = self.account.room(room_id)
         assert room is not None and room.auto is not None
         self.push(set_room_auto(self.account, room_id, replace(room.auto, **changes)))
+
+    async def _wait_for_hold(self) -> None:
+        if self.hold is not None:
+            await self.hold.wait()
 
     def app_command(self, device_id: str, values: Mapping[int, DPValue]) -> None:
         """Have the device confirm a command sent by the Tion app."""

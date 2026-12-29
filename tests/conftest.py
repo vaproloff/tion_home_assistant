@@ -1,18 +1,28 @@
 """Shared fixtures of the tests."""
 
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterator, Mapping
 from typing import Any
 from unittest.mock import patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    mock_restore_cache_with_extra_data,
+)
 
 from custom_components.tion.api import TionAccount
 from custom_components.tion.const import DOMAIN, PLATFORMS
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
 
-from .common import DEPRECATION_REPORT, EMAIL, ENTRY_DATA, UNIQUE_ID, setup_entry  # noqa: TID251
+from .common import (  # noqa: TID251
+    DEPRECATION_REPORT,
+    EMAIL,
+    ENTRY_DATA,
+    PID_SENSOR,
+    UNIQUE_ID,
+    setup_entry,
+)
 from .fake_cloud import FakeAuth, FakeTionCloud, default_account  # noqa: TID251
 
 
@@ -76,14 +86,32 @@ def platforms() -> list[Platform]:
 
 
 @pytest.fixture
+def restore_data() -> list[tuple[State, Mapping[str, Any]]]:
+    """The states and extra data restored at setup; tests parametrize them."""
+    return []
+
+
+@pytest.fixture
+def co2() -> str | None:
+    """The state of the local PID sensor at setup; tests parametrize it."""
+    return None
+
+
+@pytest.fixture
 async def init_integration(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     cloud: FakeTionCloud,
     auth: FakeAuth,
     platforms: list[Platform],
+    restore_data: list[tuple[State, Mapping[str, Any]]],
+    co2: str | None,
 ) -> AsyncIterator[MockConfigEntry]:
     """Set up the config entry on the fake cloud."""
+    if co2 is not None:
+        hass.states.async_set(PID_SENSOR, co2)
+    if restore_data:
+        mock_restore_cache_with_extra_data(hass, restore_data)
     with patch("custom_components.tion.PLATFORMS", platforms):
         await setup_entry(hass, config_entry, cloud, auth)
         yield config_entry
