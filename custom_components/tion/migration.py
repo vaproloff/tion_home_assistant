@@ -278,4 +278,4 @@ def _update_migration_issue(
             translation_placeholders={"email": entry.title},
         )
     else:
-        ir.async_delete_issue(hass, DOMAIN, _migration_issue_id(entry))
+        async_delete_migration_issue(hass, entry)

@@ -424,21 +424,33 @@ async def test_taken_unique_id_leaves_both_entities(
     }
 
 
+@pytest.mark.parametrize(
+    "old_mac",
+    [
+        pytest.param("aa:bb:cc:dd:ee:ff", id="unknown_mac"),
+        pytest.param("-", id="guard_mac_without_digits"),
+    ],
+)
 async def test_device_gone_from_the_account_is_untouched(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     account: TionAccount,
     device_registry: dr.DeviceRegistry,
     entity_registry: er.EntityRegistry,
+    old_mac: str,
 ) -> None:
-    """A registered device whose MAC the account lacks keeps its old ID."""
-    device = _old_device(device_registry, config_entry, OLD_4S, "aa:bb:cc:dd:ee:ff")
+    """A registered device whose MAC the account lacks keeps its old ID.
+
+    The MAC without digits is a guard: an old setup may have saved one.
+    """
+    device = _old_device(device_registry, config_entry, OLD_4S, old_mac)
     climate = _old_entity(
         entity_registry, config_entry, Platform.CLIMATE, OLD_4S, "gone_4s", device
     )
 
     await _load(hass, config_entry, account)
 
+    assert config_entry.state is ConfigEntryState.LOADED
     assert _identifiers(device_registry, device) == {(DOMAIN, OLD_4S)}
     assert _unique_ids(entity_registry, config_entry) == {climate: OLD_4S}
 
