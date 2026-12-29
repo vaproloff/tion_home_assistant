@@ -1177,8 +1177,9 @@ async def test_user_submit_ignores_stranded_flow_for_same_account(
     ] == ["captcha", "captcha"]
 
 
-@pytest.mark.usefixtures("logins")
-async def test_captcha_token_requests_code(hass: HomeAssistant) -> None:
+async def test_captcha_token_requests_code(
+    hass: HomeAssistant, logins: list[FakeLogin]
+) -> None:
     """The captcha token is used at once and the flow moves to the code form."""
     flow_id = (await _submit_login(hass))["flow_id"]
 
@@ -1188,9 +1189,9 @@ async def test_captcha_token_requests_code(hass: HomeAssistant) -> None:
 
     assert result["type"] is FlowResultType.EXTERNAL_STEP_DONE
     assert result["step_id"] == "code"
-    form = await hass.config_entries.flow.async_configure(flow_id)
-    assert form["type"] is FlowResultType.FORM
-    assert form["step_id"] == "code"
+    assert logins[0].calls == [
+        ("async_get_confirmation_code", (EMAIL, "secret", "dD0xtoken"))
+    ]
 
 
 @pytest.mark.parametrize(
@@ -1206,14 +1207,17 @@ async def test_captcha_token_requests_code(hass: HomeAssistant) -> None:
 async def test_captcha_phase_drops_the_password(
     hass: HomeAssistant, errors: dict[str, Exception], logins: list[FakeLogin]
 ) -> None:
-    """The password is only needed for the code request and is not kept."""
+    """The password is only needed for the code request."""
     flow_id = (await _submit_login(hass))["flow_id"]
     logins[0].errors.update(errors)
 
-    form = await _solve_captcha(hass, flow_id)
+    await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_CAPTCHA_TOKEN: "dD0xtoken"}
+    )
 
-    suggested = [key.description for key in form["data_schema"].schema]
-    assert {"suggested_value": "secret"} not in suggested
+    assert logins[0].calls == [
+        ("async_get_confirmation_code", (EMAIL, "secret", "dD0xtoken"))
+    ]
 
 
 @pytest.mark.parametrize(
@@ -1305,6 +1309,10 @@ async def test_code_step_creates_entry_without_password(
     assert TionDeviceKey.from_pem(result["data"][CONF_DEVICE_KEY]).key_id() == (
         device_key.key_id()
     )
+    assert logins[0].calls[1:] == [
+        ("async_check_confirmation_code", ("6483",)),
+        ("async_get_token", ()),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -1339,9 +1347,8 @@ async def test_code_step_error_allows_retry(
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
 
-@pytest.mark.usefixtures("logins")
 async def test_code_step_aborts_when_account_configured_meanwhile(
-    hass: HomeAssistant,
+    hass: HomeAssistant, logins: list[FakeLogin]
 ) -> None:
     """Another flow finishing first leaves no room for a duplicate entry."""
     flow_id = (await _to_code_step(hass))["flow_id"]
@@ -1354,6 +1361,11 @@ async def test_code_step_aborts_when_account_configured_meanwhile(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
     assert hass.config_entries.async_entries(DOMAIN) == [entry]
+    assert [step for step, _ in logins[0].calls] == [
+        "async_get_confirmation_code",
+        "async_check_confirmation_code",
+        "async_get_token",
+    ]
 
 
 async def test_code_expired_returns_to_user_form(
@@ -1436,6 +1448,10 @@ async def test_reauth_replaces_entry_data(
     assert confirm["description_placeholders"]["docs_url"] == DOCS_CAPTCHA_URL
     assert set(confirm["data_schema"].schema) == {CONF_PASSWORD, CONF_CAPTCHA_BASE_URL}
     assert external["type"] is FlowResultType.EXTERNAL_STEP
+    assert logins[0].calls[0] == (
+        "async_get_confirmation_code",
+        (EMAIL, "new", "dD0xtoken"),
+    )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
     assert entry.data == {

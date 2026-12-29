@@ -105,19 +105,22 @@ async def test_page_served_for_localhost_host_header(
 
 
 async def test_post_token_resumes_flow(
-    hass: HomeAssistant, client: TestClient, flow_id: str
+    hass: HomeAssistant, client: TestClient, flow_id: str, logins: list[FakeLogin]
 ) -> None:
     """POSTing the token configures the flow with it."""
     response = await client.post(captcha_url(flow_id), json={"token": "dD0xtoken"})
 
     assert response.status == HTTPStatus.NO_CONTENT
+    assert logins[0].calls == [
+        ("async_get_confirmation_code", (EMAIL, "secret", "dD0xtoken"))
+    ]
     result = await hass.config_entries.flow.async_configure(flow_id)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "code"
 
 
 async def test_second_post_is_rejected(
-    hass: HomeAssistant, client: TestClient, flow_id: str
+    hass: HomeAssistant, client: TestClient, flow_id: str, logins: list[FakeLogin]
 ) -> None:
     """Once the flow left the captcha step the URL stops accepting tokens."""
     await client.post(captcha_url(flow_id), json={"token": "first"})
@@ -125,6 +128,9 @@ async def test_second_post_is_rejected(
     response = await client.post(captcha_url(flow_id), json={"token": "second"})
 
     assert response.status == HTTPStatus.NOT_FOUND
+    assert logins[0].calls == [
+        ("async_get_confirmation_code", (EMAIL, "secret", "first"))
+    ]
     result = await hass.config_entries.flow.async_configure(flow_id)
     assert result["step_id"] == "code"
 
@@ -239,6 +245,9 @@ async def test_concurrent_post_is_rejected(
     response = await client.post(captcha_url(flow_id), json={"token": "second"})
 
     assert response.status == HTTPStatus.NOT_FOUND
+    assert logins[0].calls == [
+        ("async_get_confirmation_code", (EMAIL, "secret", "first"))
+    ]
     hold.set()
     assert (await first).status == HTTPStatus.NO_CONTENT
     result = await hass.config_entries.flow.async_configure(flow_id)

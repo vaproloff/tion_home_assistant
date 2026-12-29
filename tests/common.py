@@ -74,14 +74,16 @@ def pid_options(breezer_id: str = BREEZER_4S, **overrides: Any) -> dict[str, Any
 class FakeLogin:
     """The login steps of TionAuth the config flow takes.
 
-    A step raises the error `errors` holds under its name. Given a `hold`, the
-    next request for the e-mail code waits until the event is set; `held` is
-    set once it waits.
+    A step is recorded in `calls` with its arguments when called, then raises
+    the error `errors` holds under its name. Given a `hold`, the next request
+    for the e-mail code waits until the event is set; `held` is set once it
+    waits.
     """
 
     def __init__(self, device_key: TionDeviceKey) -> None:
         """Start a login with the flow's device key."""
         self.device_key = device_key
+        self.calls: list[tuple[str, tuple[str, ...]]] = []
         self.errors: dict[str, Exception] = {}
         self.hold: asyncio.Event | None = None
         self.held = asyncio.Event()
@@ -90,6 +92,9 @@ class FakeLogin:
         self, email: str, password: str, captcha_token: str
     ) -> None:
         """Request the code by e-mail."""
+        self.calls.append(
+            ("async_get_confirmation_code", (email, password, captcha_token))
+        )
         if (hold := self.hold) is not None:
             self.hold = None
             self.held.set()
@@ -98,10 +103,12 @@ class FakeLogin:
 
     async def async_check_confirmation_code(self, code: str) -> None:
         """Check the code from the e-mail."""
+        self.calls.append(("async_check_confirmation_code", (code,)))
         self._raise_error("async_check_confirmation_code")
 
     async def async_get_token(self) -> TionTokens:
         """Return the tokens of the account."""
+        self.calls.append(("async_get_token", ()))
         self._raise_error("async_get_token")
         return TOKENS
 
