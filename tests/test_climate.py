@@ -1966,22 +1966,30 @@ async def test_restore_held_pid(
     assert _preset_mode(hass) == preset_mode
 
 
+@pytest.mark.parametrize(
+    "extra",
+    [
+        pytest.param(HELD_PID, id="held"),
+        pytest.param({**HELD_PID, "pid_held": False}, id="not_held"),
+    ],
+)
 @pytest.mark.parametrize("pick", ["pid", "eco"])
 @pytest.mark.parametrize(
     ("account", "options"),
     [pytest.param(_power_unknown(default_account()), PID_PRESETS, id="unknown")],
 )
-async def test_picking_held_pid_while_the_power_is_unknown(
+async def test_picking_pid_while_the_power_is_unknown(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     config_entry: MockConfigEntry,
     cloud: FakeTionCloud,
     auth: FakeAuth,
     pick: str,
+    extra: dict[str, Any],
 ) -> None:
-    """Picking held PID again does not start it before the power is known."""
+    """Picked PID waits until the breezer is known to be on; held is a guard."""
     hass.states.async_set(PID_SENSOR, "1200")
-    mock_restore_cache_with_extra_data(hass, [(State(CLIMATE_4S, "off"), HELD_PID)])
+    mock_restore_cache_with_extra_data(hass, [(State(CLIMATE_4S, "off"), extra)])
     with patch("custom_components.tion.PLATFORMS", [Platform.CLIMATE]):
         await setup_entry(hass, config_entry, cloud, auth)
 
@@ -2345,20 +2353,6 @@ async def test_leaving_a_pid_preset_that_turned_the_breezer_off(
     await _take(hass, "none")
 
     assert cloud.calls == [ON_AT_3]
-
-
-@pytest.mark.parametrize(
-    ("account", "options"),
-    [pytest.param(_power_unknown(default_account()), pid_options(), id="unknown")],
-)
-@pytest.mark.usefixtures("init_integration")
-async def test_picking_pid_while_the_power_is_unknown(hass: HomeAssistant) -> None:
-    """Only a breezer known to be off makes PID wait; a guard."""
-    hass.states.async_set(PID_SENSOR, "1200")
-
-    await _take(hass, "pid")
-
-    assert _pid_state(hass) == ("local_pid", True, "paused_invalid_device_data")
 
 
 @pytest.mark.parametrize("options", [pytest.param(PID_PRESETS, id="presets")])
