@@ -2,7 +2,7 @@
 
 [![HACS validation](https://github.com/vaproloff/tion_home_assistant/actions/workflows/hacs.yaml/badge.svg)](https://github.com/vaproloff/tion_home_assistant/actions/workflows/hacs.yaml)
 [![Hassfest](https://github.com/vaproloff/tion_home_assistant/actions/workflows/hassfest.yaml/badge.svg)](https://github.com/vaproloff/tion_home_assistant/actions/workflows/hassfest.yaml)
-![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.1%2B-blue)
+![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.11%2B-blue)
 ![Version](https://img.shields.io/badge/version-2026.11.0-blue)
 ![HACS](https://img.shields.io/badge/HACS-Custom-orange)
 [![GitHub stars](https://img.shields.io/github/stars/vaproloff/tion_home_assistant?style=social)](https://github.com/vaproloff/tion_home_assistant/stargazers)
@@ -41,7 +41,7 @@ A custom Home Assistant integration for Tion Breezer O2/3S/4S, MagicAir and Modu
 
 ## Требования
 
-- Home Assistant 2026.1 или новее.
+- Home Assistant 2026.11 или новее.
 - Аккаунт Tion, перенесённый в новое облако в приложении Tion MagicAir, и станция MagicAir, через которую устройства на связи.
 - Постоянный пароль аккаунта. Если вы входили в приложение только по коду, задайте пароль в приложении.
 

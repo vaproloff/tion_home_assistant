@@ -4,8 +4,11 @@ import logging
 from typing import Any
 from unittest.mock import patch
 
-from ha_tests.common import MockConfigEntry, mock_restore_cache_with_extra_data
 import pytest
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    mock_restore_cache_with_extra_data,
+)
 
 from custom_components.tion.api import AutoControl, TionAccount
 from custom_components.tion.const import (

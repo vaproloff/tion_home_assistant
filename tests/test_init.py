@@ -8,8 +8,8 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
-from ha_tests.common import MockConfigEntry, async_fire_time_changed
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from syrupy.assertion import SnapshotAssertion
 
 from custom_components.tion import async_remove_config_entry_device

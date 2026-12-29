@@ -3,8 +3,8 @@
 from typing import Any
 from unittest.mock import patch
 
-from ha_tests.common import MockConfigEntry
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.tion.api import TionCloud, TionDeviceKey, TionTokens
 from custom_components.tion.api.datapoints import DPKind, DPValue

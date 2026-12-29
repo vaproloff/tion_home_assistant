@@ -1,7 +1,7 @@
 """Tests for the Tion filter replacement sensor."""
 
-from ha_tests.common import MockConfigEntry, snapshot_platform
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from homeassistant.components import persistent_notification
@@ -10,13 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from .api.payloads import PROFILE_4S, PROFILE_O2  # noqa: TID251
-from .fake_cloud import (  # noqa: TID251
-    BREEZER_4S,
-    BREEZER_O2,
-    FakeTionCloud,
-    dps,
-    set_values,
-)
+from .fake_cloud import BREEZER_4S, BREEZER_O2, FakeTionCloud, dps, set_values  # noqa: TID251
 
 
 @pytest.fixture

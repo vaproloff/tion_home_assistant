@@ -6,8 +6,8 @@ from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
-from ha_tests.common import MockConfigEntry, async_fire_time_changed
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.tion.api import (
     TionApiError,

@@ -7,13 +7,13 @@ from typing import Any
 from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
-from ha_tests.common import (
+import pytest
+from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
     mock_restore_cache_with_extra_data,
     snapshot_platform,
 )
-import pytest
 from syrupy.assertion import SnapshotAssertion
 
 from custom_components.tion.api import DeviceCommand, TionAccount, TionConnectionError

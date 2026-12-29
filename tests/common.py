@@ -5,8 +5,8 @@ import re
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
-from ha_tests.common import MockConfigEntry
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.tion.api import TionAccount, TionDeviceKey, TionTokens
 from custom_components.tion.const import (
@@ -27,12 +27,7 @@ from homeassistant.const import CONF_EMAIL, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
-from .fake_cloud import (  # noqa: TID251
-    BREEZER_4S,
-    FakeAuth,
-    FakeTionCloud,
-    default_account,
-)
+from .fake_cloud import BREEZER_4S, FakeAuth, FakeTionCloud, default_account  # noqa: TID251
 
 EMAIL = "user@example.com"
 UNIQUE_ID = "tion-account"
@@ -76,8 +71,11 @@ def pid_options(breezer_id: str = BREEZER_4S, **overrides: Any) -> dict[str, Any
     }
 
 
+# HA words its reports by what is deprecated and by where it notices the use.
 DEPRECATION_REPORT = re.compile(
-    r"was used from tion\.|Detected that custom integration 'tion'"
+    r"The deprecated .+ was \w+ from tion\."
+    r"|custom_components\.tion\S* provides the deprecated "
+    r"|Detected that custom integration 'tion'"
 )
 
 

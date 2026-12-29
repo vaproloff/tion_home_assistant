@@ -1,7 +1,7 @@
 """Tests for the Tion filter reset button."""
 
-from ha_tests.common import MockConfigEntry, snapshot_platform
 import pytest
+from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 from syrupy.assertion import SnapshotAssertion
 
 from custom_components.tion.api import DeviceCommand

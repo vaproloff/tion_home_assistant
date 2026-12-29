@@ -6,11 +6,11 @@ from dataclasses import dataclass
 from typing import Any, Self
 
 from homeassistant.components.climate import (
-    ATTR_HVAC_MODE,
     FAN_AUTO,
     PRESET_NONE,
     ClimateEntity,
     ClimateEntityFeature,
+    ClimateServiceArgument,
     HVACAction,
     HVACMode,
 )
@@ -94,7 +94,7 @@ class TionClimate(TionEntity[Breezer], ClimateEntity, RestoreEntity):
 
     _attr_name = None
     _attr_translation_key = "tion_breezer"
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_precision = PRECISION_WHOLE
     _attr_target_temperature_step = 1
 
@@ -165,12 +165,12 @@ class TionClimate(TionEntity[Breezer], ClimateEntity, RestoreEntity):
         return self.device_view.target_temperature_range[1]
 
     @property
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the temperature of the air the breezer blows in."""
         return self.device_view.temperature_outlet
 
     @property
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         """Return the target temperature of the blown-in air."""
         return self.device_view.target_temperature
 
@@ -289,7 +289,7 @@ class TionClimate(TionEntity[Breezer], ClimateEntity, RestoreEntity):
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set the target temperature, after the mode if one is given."""
-        if (hvac_mode := kwargs.get(ATTR_HVAC_MODE)) is not None:
+        if (hvac_mode := kwargs.get(ClimateServiceArgument.HVAC_MODE)) is not None:
             await self.async_handle_set_hvac_mode_service(hvac_mode)
         if (temperature := kwargs.get(ATTR_TEMPERATURE)) is not None:
             await self.async_send_command(target_temperature=temperature)

@@ -8,8 +8,8 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
-from ha_tests.common import MockConfigEntry
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 import voluptuous as vol  # noqa: TID251
 
 from custom_components.tion import config_flow
