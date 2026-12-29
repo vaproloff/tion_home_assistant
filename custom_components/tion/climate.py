@@ -245,8 +245,14 @@ class TionClimate(TionEntity[Breezer], ClimateEntity, RestoreEntity):
         # has not obeyed the last "off" yet.
         if not breezer.is_on and self._waiting is not None:
             return self._waiting
-        speed = breezer.speed
-        return str(speed) if speed is not None and speed >= 1 else None
+        return None if (speed := self._speed) is None else str(speed)
+
+    @property
+    def _speed(self) -> int | None:
+        """Return the speed the breezer runs at, or will once it is turned on."""
+        # The room's auto mode leaves 0 when it stops the fan; a 4S then starts at 1.
+        speed = self.device_view.speed
+        return None if speed is None else max(speed, 1)
 
     @property
     def _waiting(self) -> str | None:
@@ -431,7 +437,7 @@ class TionClimate(TionEntity[Breezer], ClimateEntity, RestoreEntity):
             return saved
         if self.fan_mode == FAN_LOCAL_PID:
             return PidBaseline()
-        return SpeedBaseline(self.device_view.speed)
+        return SpeedBaseline(self._speed)
 
     async def _async_pick_pid(self, preset_limits: tuple[int, int] | None) -> None:
         # Picking PID does not turn on a breezer that is off: a scene that says "off"

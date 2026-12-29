@@ -2983,3 +2983,53 @@ async def test_leaving_a_preset_picked_at_an_unknown_speed(
 
     assert cloud.calls == calls
     assert _preset_mode(hass) == "none"
+
+
+def _stopped_by_the_room_auto(account: TionAccount) -> TionAccount:
+    return set_values(
+        account, BREEZER_4S, dps(PROFILE_4S, on_off=False, fan_speed_level=0)
+    )
+
+
+@pytest.mark.parametrize(
+    "account", [pytest.param(_stopped_by_the_room_auto(AUTO_ON), id="room_auto")]
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_room_auto_left_while_the_fan_stands(
+    hass: HomeAssistant, cloud: FakeTionCloud
+) -> None:
+    """The cloud leaves speed 0 behind; a 4S that is turned on then runs at 1."""
+    assert _shown(hass) == ("heat", "idle", "auto", 0)
+
+    cloud.push(
+        set_room_auto(cloud.account, BEDROOM_ID, replace(BEDROOM_AUTO, enabled=False))
+    )
+    await hass.async_block_till_done()
+
+    assert _shown(hass) == ("off", "off", "1", 0)
+
+    cloud.calls.clear()
+    await _call(hass, "turn_on", BREEZER_4S)
+
+    assert cloud.calls == [_command(BREEZER_4S, (70, DPKind.BOOL, True))]
+
+
+@pytest.mark.parametrize(
+    "account", [pytest.param(_stopped_by_the_room_auto(AUTO_ON), id="room_auto")]
+)
+@pytest.mark.parametrize("options", [pytest.param(PID_PRESETS, id="presets")])
+@pytest.mark.usefixtures("init_integration")
+async def test_leaving_a_preset_picked_over_a_fan_the_room_auto_stopped(
+    hass: HomeAssistant, cloud: FakeTionCloud
+) -> None:
+    """Speed 0 is not a speed to return to."""
+    hass.states.async_set(PID_SENSOR, "1200")
+    await _take(hass, "eco")
+    cloud.calls.clear()
+
+    await _take(hass, "none")
+
+    assert cloud.calls == [
+        _command(BREEZER_4S, (70, DPKind.BOOL, True), (140, DPKind.INT, 1))
+    ]
+    assert _shown(hass)[2:] == ("1", 1)
