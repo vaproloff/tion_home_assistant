@@ -1,6 +1,8 @@
 """Constants and helpers of the Home Assistant layer tests."""
 
 import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager
 import hashlib
 import re
 from typing import Any
@@ -125,6 +127,16 @@ DEPRECATION_REPORT = re.compile(
 )
 
 
+@contextmanager
+def patch_cloud(cloud: FakeTionCloud, auth: FakeAuth) -> Iterator[None]:
+    """Give the integration the fake cloud at every setup while active."""
+    with patch(
+        "custom_components.tion.async_create_cloud",
+        AsyncMock(return_value=(auth, cloud)),
+    ):
+        yield
+
+
 async def setup_entry(
     hass: HomeAssistant,
     entry: MockConfigEntry,
@@ -132,10 +144,7 @@ async def setup_entry(
     auth: FakeAuth,
 ) -> None:
     """Set up the config entry on the fake cloud."""
-    with patch(
-        "custom_components.tion.async_create_cloud",
-        AsyncMock(return_value=(auth, cloud)),
-    ):
+    with patch_cloud(cloud, auth):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 

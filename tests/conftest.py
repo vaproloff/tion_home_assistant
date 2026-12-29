@@ -22,7 +22,7 @@ from .common import (  # noqa: TID251
     PID_SENSOR,
     UNIQUE_ID,
     FakeLogin,
-    setup_entry,
+    patch_cloud,
 )
 from .fake_cloud import FakeAuth, FakeTionCloud, default_account  # noqa: TID251
 
@@ -126,6 +126,8 @@ async def init_integration(
         hass.states.async_set(PID_SENSOR, co2)
     if restore_data:
         mock_restore_cache_with_extra_data(hass, restore_data)
-    with patch("custom_components.tion.PLATFORMS", platforms):
-        await setup_entry(hass, config_entry, cloud, auth)
+    # A reload, as after saving options, must get the same fake cloud.
+    with patch("custom_components.tion.PLATFORMS", platforms), patch_cloud(cloud, auth):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
         yield config_entry

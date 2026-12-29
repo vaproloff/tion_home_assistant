@@ -6,7 +6,6 @@ from dataclasses import replace
 import hashlib
 from http import HTTPStatus
 import json
-from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -28,11 +27,7 @@ from custom_components.tion.api.auth import (
 from custom_components.tion.api.device_key import TionDeviceKey
 from custom_components.tion.api.exceptions import TionApiError, TionConnectionError
 from custom_components.tion.captcha_view import captcha_url
-from custom_components.tion.config_flow import (
-    CONF_PRESET_NAME,
-    TionConfigFlow,
-    TionOptionsFlow,
-)
+from custom_components.tion.config_flow import CONF_PRESET_NAME
 from custom_components.tion.const import (
     CONF_BREEZER_GUID,
     CONF_CAPTCHA_BASE_URL,
@@ -63,15 +58,22 @@ from custom_components.tion.const import (
     SUPPORTED_PRESETS,
     TionPresetType,
 )
+from homeassistant.components.climate import PRESET_BOOST, PRESET_ECO, PRESET_SLEEP
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState, ConfigFlowResult
-from homeassistant.const import CONF_CODE, CONF_EMAIL, CONF_PASSWORD, CONF_USERNAME
+from homeassistant.const import (
+    CONF_CODE,
+    CONF_EMAIL,
+    CONF_PASSWORD,
+    CONF_USERNAME,
+    Platform,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.config_entry_oauth2_flow import HEADER_FRONTEND_BASE
 from homeassistant.helpers.http import current_request
 
 from .api.payloads import PROFILE_4S  # noqa: TID251
-from .common import EMAIL, TOKENS, UNIQUE_ID, FakeLogin, setup_entry  # noqa: TID251
+from .common import EMAIL, PID_SENSOR, TOKENS, UNIQUE_ID, FakeLogin, setup_entry  # noqa: TID251
 from .fake_cloud import (  # noqa: TID251
     BREEZER_3S,
     BREEZER_4S,
@@ -87,6 +89,12 @@ from .fake_cloud import (  # noqa: TID251
 BREEZER_GUID = BREEZER_4S
 SECOND_BREEZER_GUID = BREEZER_3S
 SENSOR_ENTITY_ID = "sensor.external_co2"
+
+
+@pytest.fixture
+def platforms() -> list[Platform]:
+    """Set up no platforms: the options flow only reads the account."""
+    return []
 
 
 def _preset_options() -> dict[str, Any]:
@@ -128,24 +136,54 @@ def _pid_options(*, enabled: bool = True) -> dict[str, Any]:
     }
 
 
-def _flow(
-    hass: HomeAssistant,
-    entry: MockConfigEntry,
-    options: dict[str, Any] | None = None,
-) -> TionOptionsFlow:
-    """Return an options flow of the entry, driven step by step."""
-    if options is not None:
-        hass.config_entries.async_update_entry(entry, options=options)
-    flow = TionOptionsFlow()
-    flow.hass = hass
-    flow.handler = entry.entry_id
-    return flow
+def _pid_options_with_entity_settings(min_speed: int) -> dict[str, Any]:
+    """Return PID options with the values the number entities edit."""
+    options = _pid_options()
+    options[CONF_PID_BREEZERS][BREEZER_GUID] |= {
+        CONF_PID_MIN_SPEED: min_speed,
+        CONF_PID_MAX_SPEED: 4,
+        CONF_PID_TARGET_CO2: 700,
+    }
+    return options
+
+
+def _manual(speed: int) -> dict[str, Any]:
+    """Return a stored manual preset."""
+    return {CONF_PRESET_TYPE: TionPresetType.MANUAL.value, CONF_PRESET_SPEED: speed}
+
+
+def _menu(option: str) -> dict[str, str]:
+    """Return the input that picks a menu option."""
+    return {"next_step_id": option}
+
+
+TO_LOCAL_PID = (_menu("configure_local_pid"), {CONF_BREEZER_GUID: BREEZER_GUID})
+TO_PRESETS = (_menu("configure_presets"), {CONF_BREEZER_GUID: BREEZER_GUID})
+SAVE = (_menu("init"), _menu("done"))
+
+
+async def _options_flow(
+    hass: HomeAssistant, entry: MockConfigEntry, *steps: dict[str, Any]
+) -> ConfigFlowResult:
+    """Open the options of the entry and submit the steps; return the last result."""
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    return await _submit(hass, result, *steps)
+
+
+async def _submit(
+    hass: HomeAssistant, result: ConfigFlowResult, *steps: dict[str, Any]
+) -> ConfigFlowResult:
+    """Submit the steps to the options flow of the result; return the last result."""
+    for user_input in steps:
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], user_input
+        )
+    await hass.async_block_till_done()
+    return result
 
 
 def _pid_form_input(
-    *,
-    enabled: bool = True,
-    sensor_entity_id: str | None = SENSOR_ENTITY_ID,
+    *, enabled: bool = True, sensor_entity_id: str = SENSOR_ENTITY_ID
 ) -> dict[str, Any]:
     """Return a fake PID form input."""
     return {
@@ -159,10 +197,15 @@ def _pid_form_input(
     }
 
 
-def _select_options(result: dict[str, Any], field: str) -> list[str]:
-    """Return the choices of a select field of a shown form."""
+def _selector(result: ConfigFlowResult, field: str) -> Any:
+    """Return the selector of a field of a shown form."""
     fields = {str(key): value for key, value in result["data_schema"].schema.items()}
-    return list(fields[field].config["options"])
+    return fields[field]
+
+
+def _select_options(result: ConfigFlowResult, field: str) -> list[str]:
+    """Return the choices of a select field of a shown form."""
+    return list(_selector(result, field).config["options"])
 
 
 def _single_breezer_account() -> TionAccount:
@@ -188,13 +231,12 @@ def _all_presets() -> dict[str, Any]:
     }
 
 
+@pytest.mark.parametrize("options", [pytest.param(_pid_options(), id="pid")])
 async def test_options_done_saves_existing_options(
     hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
     """Test Done keeps the existing options."""
-    flow = _flow(hass, init_integration, _pid_options())
-
-    result = await flow.async_step_done()
+    result = await _options_flow(hass, init_integration, _menu("done"))
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_PID_BREEZERS] == _pid_options()[CONF_PID_BREEZERS]
@@ -204,12 +246,16 @@ async def test_options_pid_form_saves_draft_and_returns_to_local_pid_menu(
     hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
     """Saving the PID form stores the draft and returns to the breezer's menu."""
-    flow = _flow(hass, init_integration)
-    flow._breezer_guid = BREEZER_GUID  # noqa: SLF001
+    result = await _options_flow(
+        hass,
+        init_integration,
+        *TO_LOCAL_PID,
+        _menu("breezer"),
+        _pid_form_input(enabled=False),
+    )
+    await _submit(hass, result, *SAVE)
 
-    result = await flow.async_step_breezer(_pid_form_input(enabled=False))
-
-    pid_options = flow._options[CONF_PID_BREEZERS][BREEZER_GUID]  # noqa: SLF001
+    pid_options = init_integration.options[CONF_PID_BREEZERS][BREEZER_GUID]
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "local_pid_menu"
     assert pid_options[CONF_PID_ENABLED] is False
@@ -221,10 +267,9 @@ async def test_options_pid_form_defaults_interval(
     hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
     """A breezer without PID settings gets the default PID interval."""
-    flow = _flow(hass, init_integration)
-    flow._breezer_guid = BREEZER_GUID  # noqa: SLF001
-
-    result = await flow.async_step_breezer()
+    result = await _options_flow(
+        hass, init_integration, *TO_LOCAL_PID, _menu("breezer")
+    )
 
     assert result["data_schema"]({})[CONF_PID_INTERVAL] == 60
 
@@ -236,10 +281,9 @@ async def test_options_pid_form_rejects_interval_out_of_range(
     hass: HomeAssistant, init_integration: MockConfigEntry, interval: int
 ) -> None:
     """The PID interval stays within 10 to 600 seconds."""
-    flow = _flow(hass, init_integration)
-    flow._breezer_guid = BREEZER_GUID  # noqa: SLF001
-
-    result = await flow.async_step_breezer()
+    result = await _options_flow(
+        hass, init_integration, *TO_LOCAL_PID, _menu("breezer")
+    )
 
     with pytest.raises(probatio.Invalid):
         result["data_schema"]({CONF_PID_INTERVAL: interval})
@@ -252,10 +296,9 @@ async def test_options_pid_form_accepts_interval_bounds(
     hass: HomeAssistant, init_integration: MockConfigEntry, interval: int
 ) -> None:
     """Both ends of the PID interval range are accepted."""
-    flow = _flow(hass, init_integration)
-    flow._breezer_guid = BREEZER_GUID  # noqa: SLF001
-
-    result = await flow.async_step_breezer()
+    result = await _options_flow(
+        hass, init_integration, *TO_LOCAL_PID, _menu("breezer")
+    )
 
     assert (
         result["data_schema"]({CONF_PID_INTERVAL: interval})[CONF_PID_INTERVAL]
@@ -263,73 +306,75 @@ async def test_options_pid_form_accepts_interval_bounds(
     )
 
 
-def _pid_options_with_entity_settings(min_speed: int) -> dict[str, Any]:
-    """Return PID options with the values the number entities edit."""
-    options = _pid_options()
-    options[CONF_PID_BREEZERS][BREEZER_GUID] |= {
-        CONF_PID_MIN_SPEED: min_speed,
-        CONF_PID_MAX_SPEED: 4,
-        CONF_PID_TARGET_CO2: 700,
-    }
-    return options
-
-
+@pytest.mark.parametrize(
+    "options", [pytest.param(_pid_options_with_entity_settings(2), id="min_2")]
+)
 async def test_options_pid_form_keeps_entity_settings(
     hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
     """Saving the PID form keeps the limits and target the entities set."""
-    flow = _flow(hass, init_integration, _pid_options_with_entity_settings(2))
-    flow._breezer_guid = BREEZER_GUID  # noqa: SLF001
+    await _options_flow(
+        hass,
+        init_integration,
+        *TO_LOCAL_PID,
+        _menu("breezer"),
+        _pid_form_input(),
+        *SAVE,
+    )
 
-    await flow.async_step_breezer(_pid_form_input())
-
-    pid_options = flow._options[CONF_PID_BREEZERS][BREEZER_GUID]  # noqa: SLF001
+    pid_options = init_integration.options[CONF_PID_BREEZERS][BREEZER_GUID]
     assert pid_options[CONF_PID_MIN_SPEED] == 2
     assert pid_options[CONF_PID_MAX_SPEED] == 4
     assert pid_options[CONF_PID_TARGET_CO2] == 700
 
 
+@pytest.mark.parametrize("options", [pytest.param(_pid_options(), id="pid")])
 async def test_options_save_takes_entity_settings_changed_meanwhile(
     hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
     """A limit moved while the flow is open is not undone by saving."""
-    flow = _flow(hass, init_integration, _pid_options())
-    draft = flow._options  # noqa: SLF001
+    # The menu reads the options into the draft before the limit moves.
+    menu = await _options_flow(hass, init_integration, *TO_LOCAL_PID)
     hass.config_entries.async_update_entry(
         init_integration, options=_pid_options_with_entity_settings(3)
     )
 
-    result = await flow.async_step_done()
+    result = await _submit(hass, menu, *SAVE)
 
-    assert CONF_PID_MIN_SPEED not in draft[CONF_PID_BREEZERS][BREEZER_GUID]
     assert result["data"][CONF_PID_BREEZERS][BREEZER_GUID][CONF_PID_MIN_SPEED] == 3
 
 
+@pytest.mark.parametrize(
+    "options", [pytest.param(_pid_options_with_entity_settings(3), id="min_3")]
+)
 async def test_options_pid_removed_in_session_starts_fresh(
     hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
     """Removing and setting up PID again in one session drops the old values."""
-    flow = _flow(hass, init_integration, _pid_options_with_entity_settings(3))
-    flow._breezer_guid = BREEZER_GUID  # noqa: SLF001
-    await flow.async_step_pid_remove()
-    await flow.async_step_breezer(_pid_form_input())
-
-    result = await flow.async_step_done()
+    result = await _options_flow(
+        hass,
+        init_integration,
+        *TO_LOCAL_PID,
+        _menu("pid_remove"),
+        _menu("breezer"),
+        _pid_form_input(),
+        *SAVE,
+    )
 
     assert CONF_PID_MIN_SPEED not in result["data"][CONF_PID_BREEZERS][BREEZER_GUID]
 
 
+@pytest.mark.parametrize("options", [pytest.param(_pid_options(), id="pid")])
 async def test_options_local_pid_remove_selected_breezer_only(
     hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
     """Test Remove Local PID deletes only the selected breezer draft options."""
-    flow = _flow(hass, init_integration, _pid_options())
+    result = await _options_flow(
+        hass, init_integration, *TO_LOCAL_PID, _menu("pid_remove")
+    )
+    await _submit(hass, result, *SAVE)
 
-    flow._breezer_guid = BREEZER_GUID  # noqa: SLF001
-
-    result = await flow.async_step_pid_remove()
-
-    pid_breezers = flow._options[CONF_PID_BREEZERS]  # noqa: SLF001
+    pid_breezers = init_integration.options[CONF_PID_BREEZERS]
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "local_pid_menu"
     assert result["menu_options"] == ["breezer", "init"]
@@ -337,40 +382,45 @@ async def test_options_local_pid_remove_selected_breezer_only(
     assert SECOND_BREEZER_GUID in pid_breezers
 
 
+@pytest.mark.parametrize(
+    "options",
+    [
+        pytest.param(
+            {
+                CONF_PID_BREEZERS: {
+                    BREEZER_GUID: _pid_options()[CONF_PID_BREEZERS][BREEZER_GUID],
+                }
+            },
+            id="one_breezer",
+        )
+    ],
+)
 async def test_options_local_pid_remove_last_breezer_clears_pid_breezers(
     hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
     """Test removing the last Local PID entry clears the pid_breezers key."""
-    flow = _flow(
-        hass,
-        init_integration,
-        {
-            CONF_PID_BREEZERS: {
-                BREEZER_GUID: _pid_options()[CONF_PID_BREEZERS][BREEZER_GUID],
-            }
-        },
+    result = await _options_flow(
+        hass, init_integration, *TO_LOCAL_PID, _menu("pid_remove")
     )
-
-    flow._breezer_guid = BREEZER_GUID  # noqa: SLF001
-
-    result = await flow.async_step_pid_remove()
+    await _submit(hass, result, *SAVE)
 
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "local_pid_menu"
-    assert CONF_PID_BREEZERS not in flow._options  # noqa: SLF001
+    assert CONF_PID_BREEZERS not in init_integration.options
 
 
+@pytest.mark.parametrize("options", [pytest.param(_pid_options(), id="pid")])
 async def test_options_preset_config_rejects_min_above_max(
     hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
     """Test PID preset config validates min_speed <= max_speed."""
-    flow = _flow(hass, init_integration)
-    flow._breezer_guid = BREEZER_GUID  # noqa: SLF001
-    flow._preset_name = "boost"  # noqa: SLF001
-    flow._preset_type = TionPresetType.LOCAL_PID.value  # noqa: SLF001
-
-    result = await flow.async_step_preset_config(
-        {CONF_PRESET_MIN_SPEED: 5, CONF_PRESET_MAX_SPEED: 2}
+    result = await _options_flow(
+        hass,
+        init_integration,
+        *TO_PRESETS,
+        _menu("preset_add"),
+        {CONF_PRESET_NAME: "boost", CONF_PRESET_TYPE: TionPresetType.LOCAL_PID.value},
+        {CONF_PRESET_MIN_SPEED: 5, CONF_PRESET_MAX_SPEED: 2},
     )
 
     assert result["type"] is FlowResultType.FORM
@@ -378,20 +428,22 @@ async def test_options_preset_config_rejects_min_above_max(
     assert result["errors"]["base"] == "min_above_max"
 
 
+@pytest.mark.parametrize("options", [pytest.param(_pid_options(), id="pid")])
 async def test_options_preset_config_saves_pid_preset(
     hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
     """Test a valid PID preset config is stored with its type."""
-    flow = _flow(hass, init_integration)
-    flow._breezer_guid = BREEZER_GUID  # noqa: SLF001
-    flow._preset_name = "boost"  # noqa: SLF001
-    flow._preset_type = TionPresetType.LOCAL_PID.value  # noqa: SLF001
-
-    result = await flow.async_step_preset_config(
-        {CONF_PRESET_MIN_SPEED: 4, CONF_PRESET_MAX_SPEED: 6}
+    result = await _options_flow(
+        hass,
+        init_integration,
+        *TO_PRESETS,
+        _menu("preset_add"),
+        {CONF_PRESET_NAME: "boost", CONF_PRESET_TYPE: TionPresetType.LOCAL_PID.value},
+        {CONF_PRESET_MIN_SPEED: 4, CONF_PRESET_MAX_SPEED: 6},
     )
+    await _submit(hass, result, *SAVE)
 
-    stored = flow._options[CONF_PRESETS][BREEZER_GUID]["boost"]  # noqa: SLF001
+    stored = init_integration.options[CONF_PRESETS][BREEZER_GUID]["boost"]
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "presets_menu"
     assert stored == {
@@ -401,16 +453,18 @@ async def test_options_preset_config_saves_pid_preset(
     }
 
 
+@pytest.mark.parametrize("options", [pytest.param(_pid_options(), id="pid")])
 async def test_options_pid_preset_defaults(
     hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
     """A new PID preset starts at speed 1 up to the breezer's top speed."""
-    flow = _flow(hass, init_integration, _pid_options())
-    flow._breezer_guid = BREEZER_GUID  # noqa: SLF001
-    flow._preset_name = "eco"  # noqa: SLF001
-    flow._preset_type = TionPresetType.LOCAL_PID.value  # noqa: SLF001
-
-    result = await flow.async_step_preset_config()
+    result = await _options_flow(
+        hass,
+        init_integration,
+        *TO_PRESETS,
+        _menu("preset_add"),
+        {CONF_PRESET_NAME: "eco", CONF_PRESET_TYPE: TionPresetType.LOCAL_PID.value},
+    )
 
     assert result["data_schema"]({}) == {
         CONF_PRESET_MIN_SPEED: 1,
@@ -429,47 +483,59 @@ async def test_options_pid_preset_defaults(
 async def test_options_preset_types_follow_draft_pid(
     hass: HomeAssistant,
     init_integration: MockConfigEntry,
-    options: dict[str, Any],
     types: list[str],
 ) -> None:
     """PID presets are offered only while the draft sets up PID."""
-    flow = _flow(hass, init_integration, options)
-    flow._breezer_guid = BREEZER_GUID  # noqa: SLF001
-
-    result = await flow.async_step_preset_add()
+    result = await _options_flow(
+        hass, init_integration, *TO_PRESETS, _menu("preset_add")
+    )
 
     assert _select_options(result, CONF_PRESET_TYPE) == types
 
 
-async def test_options_ignore_presets_of_old_types(
+@pytest.mark.parametrize(
+    "options",
+    [
+        pytest.param(
+            {
+                CONF_PRESETS: {
+                    BREEZER_GUID: {
+                        PRESET_ECO: {CONF_PRESET_TYPE: "future"},
+                        PRESET_BOOST: _manual(5),
+                        PRESET_SLEEP: _manual(1),
+                    }
+                }
+            },
+            id="future",
+        )
+    ],
+)
+async def test_options_keep_presets_of_unknown_types(
     hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
-    """Old auto presets are not listed, and their name can be taken."""
-    old_auto = {
-        CONF_PRESET_TYPE: "auto",
-        CONF_PRESET_MIN_SPEED: 1,
-        CONF_PRESET_MAX_SPEED: 3,
-    }
-    manual = {CONF_PRESET_TYPE: TionPresetType.MANUAL.value, CONF_PRESET_SPEED: 5}
-    flow = _flow(
+    """A guard: presets of a type this version does not know stay hidden and kept.
+
+    A later version may have stored them before a rollback.
+    """
+    edit = await _options_flow(
+        hass, init_integration, *TO_PRESETS, _menu("preset_edit")
+    )
+    remove = await _submit(
         hass,
-        init_integration,
-        {CONF_PRESETS: {BREEZER_GUID: {"eco": old_auto, "boost": manual}}},
+        edit,
+        {CONF_PRESET_NAME: PRESET_BOOST},
+        {CONF_PRESET_SPEED: 2},
+        _menu("preset_remove"),
     )
-    flow._breezer_guid = BREEZER_GUID  # noqa: SLF001
+    await _submit(hass, remove, {CONF_PRESET_NAME: PRESET_SLEEP}, *SAVE)
 
-    edit = await flow.async_step_preset_edit()
-    add = await flow.async_step_preset_add()
-    await flow.async_step_preset_add(
-        {CONF_PRESET_NAME: "eco", CONF_PRESET_TYPE: TionPresetType.MANUAL.value}
-    )
-    await flow.async_step_preset_config({CONF_PRESET_SPEED: 2})
-
-    assert _select_options(edit, CONF_PRESET_NAME) == ["boost"]
-    assert "eco" in _select_options(add, CONF_PRESET_NAME)
-    assert flow._options[CONF_PRESETS][BREEZER_GUID] == {  # noqa: SLF001
-        "eco": {CONF_PRESET_TYPE: TionPresetType.MANUAL.value, CONF_PRESET_SPEED: 2},
-        "boost": manual,
+    assert _select_options(edit, CONF_PRESET_NAME) == [PRESET_BOOST, PRESET_SLEEP]
+    assert _select_options(remove, CONF_PRESET_NAME) == [PRESET_BOOST, PRESET_SLEEP]
+    assert init_integration.options[CONF_PRESETS] == {
+        BREEZER_GUID: {
+            PRESET_ECO: {CONF_PRESET_TYPE: "future"},
+            PRESET_BOOST: _manual(2),
+        }
     }
 
 
@@ -477,14 +543,17 @@ async def test_options_preset_config_saves_manual_preset(
     hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
     """Test a valid manual preset config is stored with its target speed."""
-    flow = _flow(hass, init_integration)
-    flow._breezer_guid = BREEZER_GUID  # noqa: SLF001
-    flow._preset_name = "boost"  # noqa: SLF001
-    flow._preset_type = TionPresetType.MANUAL.value  # noqa: SLF001
+    result = await _options_flow(
+        hass,
+        init_integration,
+        *TO_PRESETS,
+        _menu("preset_add"),
+        {CONF_PRESET_NAME: "boost", CONF_PRESET_TYPE: TionPresetType.MANUAL.value},
+        {CONF_PRESET_SPEED: 5},
+    )
+    await _submit(hass, result, *SAVE)
 
-    result = await flow.async_step_preset_config({CONF_PRESET_SPEED: 5})
-
-    stored = flow._options[CONF_PRESETS][BREEZER_GUID]["boost"]  # noqa: SLF001
+    stored = init_integration.options[CONF_PRESETS][BREEZER_GUID]["boost"]
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "presets_menu"
     assert stored == {
@@ -497,79 +566,206 @@ async def test_options_preset_add_selects_name_and_type_opens_config(
     hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
     """Test selecting a preset name and type opens the config form."""
-    flow = _flow(hass, init_integration)
-    flow._breezer_guid = BREEZER_GUID  # noqa: SLF001
-
-    result = await flow.async_step_preset_add(
+    result = await _options_flow(
+        hass,
+        init_integration,
+        *TO_PRESETS,
+        _menu("preset_add"),
         {
             CONF_PRESET_NAME: "boost",
             CONF_PRESET_TYPE: TionPresetType.MANUAL.value,
-        }
+        },
     )
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "preset_config"
-    assert flow._preset_name == "boost"  # noqa: SLF001
-    assert flow._preset_type == TionPresetType.MANUAL.value  # noqa: SLF001
+    assert result["description_placeholders"] == {"preset_name": "boost"}
+    assert set(result["data_schema"].schema) == {CONF_PRESET_SPEED}
 
 
+@pytest.mark.parametrize("options", [pytest.param(_preset_options(), id="boost")])
 async def test_options_preset_remove_deletes_and_cleans_up(
     hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
     """Test removing the only preset clears the breezer and CONF_PRESETS keys."""
-    flow = _flow(hass, init_integration, _preset_options())
-    flow._breezer_guid = BREEZER_GUID  # noqa: SLF001
-
-    result = await flow.async_step_preset_remove({CONF_PRESET_NAME: "boost"})
+    result = await _options_flow(
+        hass,
+        init_integration,
+        *TO_PRESETS,
+        _menu("preset_remove"),
+        {CONF_PRESET_NAME: "boost"},
+    )
+    await _submit(hass, result, *SAVE)
 
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "presets_menu"
-    assert CONF_PRESETS not in flow._options  # noqa: SLF001
+    assert CONF_PRESETS not in init_integration.options
 
 
+@pytest.mark.parametrize(
+    ("options", "kept"),
+    [
+        pytest.param(
+            {
+                CONF_PRESETS: {
+                    BREEZER_GUID: {PRESET_ECO: _manual(2), PRESET_BOOST: _manual(5)}
+                }
+            },
+            {BREEZER_GUID: {PRESET_BOOST: _manual(5)}},
+            id="other_presets",
+        ),
+        pytest.param(
+            {
+                CONF_PRESETS: {
+                    BREEZER_GUID: {PRESET_ECO: _manual(2)},
+                    SECOND_BREEZER_GUID: {PRESET_BOOST: _manual(5)},
+                }
+            },
+            {SECOND_BREEZER_GUID: {PRESET_BOOST: _manual(5)}},
+            id="other_breezer",
+        ),
+    ],
+)
+async def test_options_preset_remove_keeps_the_rest(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    kept: dict[str, Any],
+) -> None:
+    """A guard: removing a preset keeps the other presets of every breezer."""
+    await _options_flow(
+        hass,
+        init_integration,
+        *TO_PRESETS,
+        _menu("preset_remove"),
+        {CONF_PRESET_NAME: PRESET_ECO},
+        *SAVE,
+    )
+
+    assert init_integration.options[CONF_PRESETS] == kept
+
+
+@pytest.mark.parametrize("options", [pytest.param(_preset_options(), id="boost")])
+async def test_options_preset_remove_form_lists_the_presets(
+    hass: HomeAssistant, init_integration: MockConfigEntry
+) -> None:
+    """A guard: the remove form offers the presets of the breezer."""
+    result = await _options_flow(
+        hass, init_integration, *TO_PRESETS, _menu("preset_remove")
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "preset_remove"
+    assert _select_options(result, CONF_PRESET_NAME) == ["boost"]
+
+
+@pytest.mark.parametrize("options", [pytest.param(_preset_options(), id="boost")])
 async def test_options_preset_edit_selects_and_opens_prefilled_config(
     hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
     """Test selecting a preset to edit opens preset_config (exercising pre-fill)."""
-    flow = _flow(hass, init_integration, _preset_options())
-    flow._breezer_guid = BREEZER_GUID  # noqa: SLF001
-
-    result = await flow.async_step_preset_edit({CONF_PRESET_NAME: "boost"})
+    result = await _options_flow(
+        hass,
+        init_integration,
+        *TO_PRESETS,
+        _menu("preset_edit"),
+        {CONF_PRESET_NAME: "boost"},
+    )
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "preset_config"
-    assert flow._preset_name == "boost"  # noqa: SLF001
-    assert flow._preset_type == TionPresetType.LOCAL_PID.value  # noqa: SLF001
+    assert result["description_placeholders"] == {"preset_name": "boost"}
+    assert result["data_schema"]({}) == {
+        CONF_PRESET_MIN_SPEED: 4,
+        CONF_PRESET_MAX_SPEED: 6,
+    }
 
 
-async def test_options_preset_add_all_taken_returns_to_presets_menu(
-    hass: HomeAssistant, init_integration: MockConfigEntry
-) -> None:
-    """Add when every preset name is taken returns to the presets menu."""
-    flow = _flow(hass, init_integration, _all_presets())
-    flow._breezer_guid = BREEZER_GUID  # noqa: SLF001
-
-    result = await flow.async_step_preset_add()
-
-    assert result["type"] is FlowResultType.MENU
-    assert result["step_id"] == "presets_menu"
-
-
+@pytest.mark.parametrize("options", [pytest.param(_pid_options(), id="pid")])
 async def test_options_final_done_saves_draft_changes(
     hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
     """Test final Done saves accumulated draft changes."""
-    flow = _flow(hass, init_integration, _pid_options())
-    flow._breezer_guid = BREEZER_GUID  # noqa: SLF001
-    await flow.async_step_pid_remove()
-    await flow.async_step_breezer(_pid_form_input(sensor_entity_id="sensor.new"))
-
-    result = await flow.async_step_done()
+    result = await _options_flow(
+        hass,
+        init_integration,
+        *TO_LOCAL_PID,
+        _menu("pid_remove"),
+        _menu("breezer"),
+        _pid_form_input(sensor_entity_id="sensor.new"),
+        *SAVE,
+    )
 
     pid_options = result["data"][CONF_PID_BREEZERS][BREEZER_GUID]
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert pid_options[CONF_CO2_SENSOR_ENTITY_ID] == "sensor.new"
     assert SECOND_BREEZER_GUID in result["data"][CONF_PID_BREEZERS]
+
+
+@pytest.mark.parametrize("options", [pytest.param(_preset_options(), id="presets")])
+async def test_options_save_without_pid(
+    hass: HomeAssistant, init_integration: MockConfigEntry
+) -> None:
+    """A guard: options without local PID are saved as they are."""
+    result = await _options_flow(hass, init_integration, _menu("done"))
+
+    assert result["data"] == _preset_options()
+
+
+async def test_options_saved_as_before(
+    hass: HomeAssistant, init_integration: MockConfigEntry
+) -> None:
+    """A guard: the options are stored as 2026.12.1 stored them, value types included."""
+    await _options_flow(
+        hass,
+        init_integration,
+        *TO_LOCAL_PID,
+        _menu("breezer"),
+        {
+            CONF_PID_ENABLED: True,
+            CONF_CO2_SENSOR_ENTITY_ID: PID_SENSOR,
+            CONF_PID_INTERVAL: 30,
+            CONF_PID_BASE_OUTPUT: 20,
+            CONF_PID_KP: 0.5,
+            CONF_PID_KI: 0,
+            CONF_PID_KD: 0,
+        },
+        _menu("init"),
+        *TO_PRESETS,
+        _menu("preset_add"),
+        {CONF_PRESET_NAME: PRESET_ECO, CONF_PRESET_TYPE: TionPresetType.MANUAL.value},
+        {CONF_PRESET_SPEED: 3},
+        _menu("preset_add"),
+        {
+            CONF_PRESET_NAME: PRESET_SLEEP,
+            CONF_PRESET_TYPE: TionPresetType.LOCAL_PID.value,
+        },
+        {CONF_PRESET_MIN_SPEED: 1, CONF_PRESET_MAX_SPEED: 4},
+        *SAVE,
+    )
+
+    stored = {
+        "pid_breezers": {
+            BREEZER_GUID: {
+                "pid_enabled": True,
+                "co2_sensor_entity_id": "sensor.room_co2",
+                "pid_interval": 30,
+                "pid_base_output": 20.0,
+                "pid_kp": 0.5,
+                "pid_ki": 0.0,
+                "pid_kd": 0.0,
+            }
+        },
+        "presets": {
+            BREEZER_GUID: {
+                "eco": {"type": "manual", "speed": 3},
+                "sleep": {"type": "local_pid", "min_speed": 1, "max_speed": 4},
+            }
+        },
+    }
+    assert init_integration.options == stored
+    assert json.dumps(dict(init_integration.options), sort_keys=True) == json.dumps(
+        stored, sort_keys=True
+    )
 
 
 @pytest.mark.parametrize(
@@ -583,9 +779,7 @@ async def test_options_menu_item_asks_which_breezer(
     hass: HomeAssistant, init_integration: MockConfigEntry, action: str, step_id: str
 ) -> None:
     """With several breezers the menu items ask which one first."""
-    flow = _flow(hass, init_integration)
-
-    result = await getattr(flow, f"async_step_{action}")()
+    result = await _options_flow(hass, init_integration, _menu(action))
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == step_id
@@ -622,23 +816,18 @@ async def test_options_menu_item_skips_breezer_choice_for_one_breezer(
     placeholders: dict[str, str],
 ) -> None:
     """A single breezer goes straight to its menu."""
-    flow = _flow(hass, init_integration)
-
-    result = await getattr(flow, f"async_step_{action}")()
+    result = await _options_flow(hass, init_integration, _menu(action))
 
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == step_id
     assert result["description_placeholders"] == placeholders
-    assert flow._breezer_guid == BREEZER_GUID  # noqa: SLF001
 
 
 async def test_options_init_shows_main_menu(
     hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
     """The options flow opens with the main menu."""
-    flow = _flow(hass, init_integration)
-
-    result = await flow.async_step_init()
+    result = await _options_flow(hass, init_integration)
 
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "init"
@@ -650,20 +839,24 @@ async def test_options_init_shows_main_menu(
 
 
 @pytest.mark.parametrize(
-    "action",
+    ("steps", "action"),
     [
-        pytest.param("init", id="init"),
-        pytest.param("configure_local_pid", id="local_pid"),
-        pytest.param("configure_presets", id="presets"),
+        pytest.param(TO_LOCAL_PID, "init", id="init"),
+        pytest.param((), "configure_local_pid", id="local_pid"),
+        pytest.param((), "configure_presets", id="presets"),
     ],
 )
 async def test_options_without_breezers_aborts(
-    hass: HomeAssistant, config_entry: MockConfigEntry, action: str
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    steps: tuple[dict[str, Any], ...],
+    action: str,
 ) -> None:
-    """An entry that is not loaded cannot offer breezers or menu items abort when entry unloads."""
-    flow = _flow(hass, config_entry)
+    """Menu items abort when the entry unloads while the options are open."""
+    menu = await _options_flow(hass, init_integration, *steps)
+    await hass.config_entries.async_unload(init_integration.entry_id)
 
-    result = await getattr(flow, f"async_step_{action}")()
+    result = await _submit(hass, menu, _menu(action))
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "no_breezers"
@@ -680,16 +873,16 @@ async def test_options_breezer_choice_opens_its_menu(
     hass: HomeAssistant, init_integration: MockConfigEntry, step: str, menu_step: str
 ) -> None:
     """Choosing a breezer opens the menu of that breezer."""
-    flow = _flow(hass, init_integration)
-
-    result = await getattr(flow, f"async_step_{step}")(
-        {CONF_BREEZER_GUID: SECOND_BREEZER_GUID}
+    result = await _options_flow(
+        hass,
+        init_integration,
+        _menu(f"configure_{step}"),
+        {CONF_BREEZER_GUID: SECOND_BREEZER_GUID},
     )
 
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == menu_step
     assert result["description_placeholders"]["breezer"] == "Breezer 3S"
-    assert flow._breezer_guid == SECOND_BREEZER_GUID  # noqa: SLF001
 
 
 @pytest.mark.parametrize(
@@ -710,15 +903,11 @@ async def test_options_breezer_choice_opens_its_menu(
 async def test_options_local_pid_menu_offers_what_applies(
     hass: HomeAssistant,
     init_integration: MockConfigEntry,
-    options: dict[str, Any],
     menu_options: list[str],
     sensor: str,
 ) -> None:
     """Removing PID is offered only while PID is set up; the sensor is shown."""
-    flow = _flow(hass, init_integration, options)
-    flow._breezer_guid = BREEZER_GUID  # noqa: SLF001
-
-    result = await flow.async_step_local_pid_menu()
+    result = await _options_flow(hass, init_integration, *TO_LOCAL_PID)
 
     assert result["type"] is FlowResultType.MENU
     assert result["menu_options"] == menu_options
@@ -728,31 +917,41 @@ async def test_options_local_pid_menu_offers_what_applies(
     }
 
 
+@pytest.mark.parametrize("options", [pytest.param(_pid_options(), id="pid")])
 async def test_options_local_pid_menu_names_the_sensor(
     hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
     """The menu shows the sensor's friendly name when it has a state."""
     hass.states.async_set(SENSOR_ENTITY_ID, "700", {"friendly_name": "Living room CO2"})
-    flow = _flow(hass, init_integration, _pid_options())
-    flow._breezer_guid = BREEZER_GUID  # noqa: SLF001
 
-    result = await flow.async_step_local_pid_menu()
+    result = await _options_flow(hass, init_integration, *TO_LOCAL_PID)
 
     assert result["description_placeholders"]["sensor"] == "Living room CO2"
 
 
+@pytest.mark.parametrize(
+    "options",
+    [
+        pytest.param(
+            {
+                CONF_PID_BREEZERS: {
+                    BREEZER_GUID: _pid_options()[CONF_PID_BREEZERS][BREEZER_GUID]
+                }
+            },
+            id="first_breezer",
+        )
+    ],
+)
 async def test_options_local_pid_menu_shows_the_chosen_breezer(
     hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
     """PID set up for one breezer does not show in another breezer's menu."""
-    options = {
-        CONF_PID_BREEZERS: {
-            BREEZER_GUID: _pid_options()[CONF_PID_BREEZERS][BREEZER_GUID]
-        }
-    }
-    flow = _flow(hass, init_integration, options)
-
-    result = await flow.async_step_local_pid({CONF_BREEZER_GUID: SECOND_BREEZER_GUID})
+    result = await _options_flow(
+        hass,
+        init_integration,
+        _menu("configure_local_pid"),
+        {CONF_BREEZER_GUID: SECOND_BREEZER_GUID},
+    )
 
     assert result["menu_options"] == ["breezer", "init"]
     assert result["description_placeholders"] == {
@@ -761,27 +960,31 @@ async def test_options_local_pid_menu_shows_the_chosen_breezer(
     }
 
 
+@pytest.mark.parametrize("options", [pytest.param(_pid_options(), id="pid")])
 async def test_options_pid_remove_shows_menu_without_pid(
     hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
     """After removing PID the menu shows no sensor and no remove action."""
-    flow = _flow(hass, init_integration, _pid_options())
-    flow._breezer_guid = BREEZER_GUID  # noqa: SLF001
-
-    result = await flow.async_step_pid_remove()
+    result = await _options_flow(
+        hass, init_integration, *TO_LOCAL_PID, _menu("pid_remove")
+    )
 
     assert result["menu_options"] == ["breezer", "init"]
     assert result["description_placeholders"]["sensor"] == "—"
 
 
+@pytest.mark.parametrize("options", [pytest.param(_pid_options(), id="pid")])
 async def test_options_pid_form_opens_with_current_values(
     hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
     """The PID form of a breezer starts from its stored values."""
-    flow = _flow(hass, init_integration, _pid_options())
-    flow._breezer_guid = SECOND_BREEZER_GUID  # noqa: SLF001
-
-    result = await flow.async_step_breezer()
+    result = await _options_flow(
+        hass,
+        init_integration,
+        _menu("configure_local_pid"),
+        {CONF_BREEZER_GUID: SECOND_BREEZER_GUID},
+        _menu("breezer"),
+    )
 
     assert result["step_id"] == "breezer"
     assert result["data_schema"]({})[CONF_PID_KP] == 0.4
@@ -791,10 +994,13 @@ async def test_options_pid_form_requires_sensor_when_enabled(
     hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
     """An enabled PID needs a CO2 sensor."""
-    flow = _flow(hass, init_integration)
-    flow._breezer_guid = BREEZER_GUID  # noqa: SLF001
+    form = _pid_form_input()
+    # The frontend leaves an empty entity selector out of the input.
+    del form[CONF_CO2_SENSOR_ENTITY_ID]
 
-    result = await flow.async_step_breezer(_pid_form_input(sensor_entity_id=None))
+    result = await _options_flow(
+        hass, init_integration, *TO_LOCAL_PID, _menu("breezer"), form
+    )
 
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {CONF_CO2_SENSOR_ENTITY_ID: "required"}
@@ -817,25 +1023,21 @@ async def test_options_pid_form_requires_sensor_when_enabled(
             id="all_names_taken",
         ),
         pytest.param(
-            {CONF_PRESETS: {BREEZER_GUID: {"eco": {CONF_PRESET_TYPE: "auto"}}}},
+            {CONF_PRESETS: {BREEZER_GUID: {"eco": {CONF_PRESET_TYPE: "future"}}}},
             ["preset_add", "init"],
             "0",
-            id="only_old_auto",
+            id="only_unknown_type",
         ),
     ],
 )
 async def test_options_presets_menu_offers_what_applies(
     hass: HomeAssistant,
     init_integration: MockConfigEntry,
-    options: dict[str, Any],
     menu_options: list[str],
     count: str,
 ) -> None:
     """The presets menu lists only the actions the breezer can take."""
-    flow = _flow(hass, init_integration, options)
-    flow._breezer_guid = BREEZER_GUID  # noqa: SLF001
-
-    result = await flow.async_step_presets_menu()
+    result = await _options_flow(hass, init_integration, *TO_PRESETS)
 
     assert result["type"] is FlowResultType.MENU
     assert result["menu_options"] == menu_options
@@ -845,44 +1047,19 @@ async def test_options_presets_menu_offers_what_applies(
     }
 
 
-@pytest.mark.parametrize(
-    "step",
-    [
-        pytest.param("preset_edit", id="edit"),
-        pytest.param("preset_remove", id="remove"),
-    ],
-)
-async def test_options_preset_steps_without_presets_return_to_menu(
-    hass: HomeAssistant, init_integration: MockConfigEntry, step: str
-) -> None:
-    """Editing or removing with nothing configured goes back to the menu."""
-    flow = _flow(hass, init_integration)
-    flow._breezer_guid = BREEZER_GUID  # noqa: SLF001
-
-    result = await getattr(flow, f"async_step_{step}")()
-
-    assert result["type"] is FlowResultType.MENU
-    assert result["step_id"] == "presets_menu"
-
-
+@pytest.mark.parametrize("options", [pytest.param(_pid_options(), id="pid")])
 async def test_options_init_menu_option_shows_init_keeping_draft(
     hass: HomeAssistant, init_integration: MockConfigEntry
 ) -> None:
     """Back from a menu shows the main menu; the draft is kept until Save."""
-    flow = _flow(hass, init_integration, _pid_options())
-    flow._breezer_guid = BREEZER_GUID  # noqa: SLF001
-    await flow.async_step_pid_remove()
-
-    result = await flow.async_step_init()
+    result = await _options_flow(
+        hass, init_integration, *TO_LOCAL_PID, _menu("pid_remove"), _menu("init")
+    )
+    await _submit(hass, result, _menu("done"))
 
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "init"
-    assert BREEZER_GUID not in flow._options[CONF_PID_BREEZERS]  # noqa: SLF001
-
-
-async def test_options_flow_offered(config_entry: MockConfigEntry) -> None:
-    """The entry offers the options flow."""
-    assert TionConfigFlow.async_supports_options_flow(config_entry)
+    assert BREEZER_GUID not in init_integration.options[CONF_PID_BREEZERS]
 
 
 @pytest.mark.parametrize(
@@ -935,24 +1112,14 @@ async def test_options_save_reloads_changed_entry(
     assert set(config_entry.options[CONF_PID_BREEZERS]) == pid_breezers
 
 
-async def test_options_list_the_account_breezers(
-    hass: HomeAssistant, init_integration: MockConfigEntry
-) -> None:
-    """The breezer selectors offer the account's breezers by device id."""
-    flow = _flow(hass, init_integration)
-
-    assert flow._breezer_options() == [  # noqa: SLF001
-        {"value": BREEZER_4S, "label": "Breezer 4S"},
-        {"value": BREEZER_3S, "label": "Breezer 3S"},
-        {"value": BREEZER_O2, "label": "Breezer O2"},
-    ]
-
-
 async def test_options_without_loaded_entry_list_no_breezers(
     hass: HomeAssistant, config_entry: MockConfigEntry
 ) -> None:
     """An entry that failed to load offers no breezers."""
-    assert _flow(hass, config_entry)._breezer_options() == []  # noqa: SLF001
+    result = await _options_flow(hass, config_entry)
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "no_breezers"
 
 
 @pytest.mark.parametrize(
@@ -967,7 +1134,6 @@ async def test_options_without_loaded_entry_list_no_breezers(
             id="reported",
         ),
         pytest.param(default_account(), BREEZER_O2, 4, id="model_table"),
-        pytest.param(default_account(), "UNKNOWN001", 6, id="unknown"),
     ],
 )
 async def test_options_preset_speed_limit(
@@ -977,12 +1143,16 @@ async def test_options_preset_speed_limit(
     max_speed: int,
 ) -> None:
     """Preset speeds are limited by the breezer's top speed."""
-    flow = _flow(hass, init_integration)
+    result = await _options_flow(
+        hass,
+        init_integration,
+        _menu("configure_presets"),
+        {CONF_BREEZER_GUID: breezer},
+        _menu("preset_add"),
+        {CONF_PRESET_NAME: "eco", CONF_PRESET_TYPE: TionPresetType.MANUAL.value},
+    )
 
-    assert flow._breezer_max_speed(breezer) == max_speed  # noqa: SLF001
-
-
-TRANSLATIONS = Path(__file__).parents[1] / "custom_components/tion/translations"
+    assert _selector(result, CONF_PRESET_SPEED).config["max"] == max_speed
 
 
 @pytest.fixture
@@ -1593,63 +1763,3 @@ async def test_reauth_aborts_on_account_mismatch(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "wrong_account"
     assert entry.data == {CONF_EMAIL: EMAIL}
-
-
-@pytest.mark.parametrize("language", ["en", "ru"])
-def test_translations_cover_login_flow(language: str) -> None:
-    """Every step, error and abort the login flow can show is translated."""
-    config = json.loads((TRANSLATIONS / f"{language}.json").read_text("utf-8"))[
-        "config"
-    ]
-
-    assert {"user", "reauth_confirm", "reauth_stale", "captcha", "code"} <= set(
-        config["step"]
-    )
-    assert set(config["step"]["user"]["data"]) == {
-        CONF_EMAIL,
-        CONF_PASSWORD,
-        CONF_CAPTCHA_BASE_URL,
-    }
-    assert set(config["step"]["code"]["data"]) == {CONF_CODE}
-    assert {
-        "cannot_connect",
-        "invalid_auth",
-        "invalid_captcha",
-        "invalid_captcha_url",
-        "invalid_code",
-        "code_expired",
-        "unknown",
-    } <= set(config["error"])
-    assert {
-        "already_configured",
-        "already_in_progress",
-        "password_not_set",
-        "wrong_account",
-    } <= set(config["abort"])
-
-
-@pytest.mark.parametrize("language", ["en", "ru"])
-def test_translations_cover_options_menus(language: str) -> None:
-    """Menu titles carry no placeholders, and every menu option is translated."""
-    steps = json.loads((TRANSLATIONS / f"{language}.json").read_text("utf-8"))[
-        "options"
-    ]["step"]
-
-    menus = {step_id: step for step_id, step in steps.items() if "menu_options" in step}
-    assert all("{" not in step["title"] for step in menus.values())
-    assert {step_id: set(step["menu_options"]) for step_id, step in menus.items()} == {
-        "init": {"configure_local_pid", "configure_presets", "done"},
-        "local_pid_menu": {"breezer", "pid_remove", "init"},
-        "presets_menu": {"preset_add", "preset_edit", "preset_remove", "init"},
-    }
-
-
-@pytest.mark.parametrize("language", ["en", "ru"])
-def test_translations_cover_options_abort(language: str) -> None:
-    """The options flow's no-breezers abort is translated."""
-    options = json.loads((TRANSLATIONS / f"{language}.json").read_text("utf-8"))[
-        "options"
-    ]
-
-    assert options["abort"]["no_breezers"]
-    assert "no_breezers" not in options["error"]

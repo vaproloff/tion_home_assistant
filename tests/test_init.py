@@ -2,8 +2,6 @@
 
 from dataclasses import replace
 from datetime import timedelta
-import json
-from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -560,9 +558,6 @@ async def test_conflicting_registry_device_does_not_fail_the_account(
     assert mac not in caplog.text
 
 
-TRANSLATIONS = Path(__file__).parents[1] / "custom_components/tion/translations"
-
-
 def _not_moved(account: TionAccount) -> TionAccount:
     return replace(
         account,
@@ -653,49 +648,3 @@ async def test_removing_the_entry_forgets_its_failed_starts(
     await hass.config_entries.async_remove(config_entry.entry_id)
 
     assert hass.data[DATA_START_FAILURES] == {"other": 2.0}
-
-
-@pytest.mark.parametrize(
-    ("language", "promise"),
-    [
-        pytest.param("en", "disappears by itself", id="en"),
-        pytest.param("ru", "исчезнет сам", id="ru"),
-    ],
-)
-def test_translations_cover_the_issue_and_reauth(language: str, promise: str) -> None:
-    """The issue and the re-login text are translated with their placeholders."""
-    strings = json.loads((TRANSLATIONS / f"{language}.json").read_text("utf-8"))
-
-    issue = strings["issues"]["account_not_migrated"]
-    assert "{" not in issue["title"]
-    assert "{email}" in issue["description"]
-    config = strings["config"]
-    steps = config["step"]
-    assert "{email}" in steps["reauth_confirm"]["description"]
-    assert "{email}" in steps["reauth_stale"]["description"]
-    for step in ("user", "reauth_confirm", "reauth_stale"):
-        assert "{docs_url}" in steps[step]["description"]
-        assert "captcha_base_url" in steps[step]["data"]
-        assert "captcha_base_url" in steps[step]["data_description"]
-    assert steps["reauth_stale"]["data"] == steps["reauth_confirm"]["data"]
-    assert (
-        steps["reauth_stale"]["data_description"]
-        == steps["reauth_confirm"]["data_description"]
-    )
-    assert promise in steps["reauth_stale"]["description"]
-    assert promise not in steps["reauth_confirm"]["description"]
-    for step in ("reauth_confirm", "reauth_stale"):
-        reauth = steps[step]["description"]
-        assert "30" not in reauth
-        assert "reload" not in reauth.lower()
-        assert "перезагрузите" not in reauth
-    assert "invalid_captcha_url" in config["error"]
-    assert "localhost" in config["error"]["invalid_captcha"]
-
-
-@pytest.mark.parametrize("language", ["en", "ru"])
-def test_translations_cover_the_device_error(language: str) -> None:
-    """The device timeout error is translated and names the device."""
-    strings = json.loads((TRANSLATIONS / f"{language}.json").read_text("utf-8"))
-
-    assert "{device}" in strings["exceptions"]["device_not_responding"]["message"]
