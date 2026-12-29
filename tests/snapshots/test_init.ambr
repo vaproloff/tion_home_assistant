@@ -63,7 +63,7 @@
       'name_by_user': None,
       'serial_number': None,
       'sw_version': '1163',
-      'via_device_id': None,
+      'via_device_id': <DeviceEntry identifiers=[('tion', 'BS40000001')]>,
     }),
     DeviceRegistryEntrySnapshot({
       'area_id': None,
