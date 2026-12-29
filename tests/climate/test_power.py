@@ -398,22 +398,24 @@ async def test_pid_skips_a_step_while_the_previous_waits(
 ) -> None:
     """A step that comes while a command of PID waits is skipped, not queued.
 
-    A guard. The step after it sends again.
+    A guard. At 900 ppm PID wants speed 4, neither the 3 the 4S reports during the
+    wait nor the 6 it runs at after it, so that step would send 4 whenever it ran;
+    the next step does.
     """
     hass.states.async_set(PID_SENSOR, "1200")
     cloud.hold = asyncio.Event()
     await set_fan_mode(hass, "local_pid")
+    hass.states.async_set(PID_SENSOR, "900")
 
     await _pid_interval_passes(hass, freezer)
     cloud.hold.set()
     await hass.async_block_till_done(wait_background_tasks=True)
     assert cloud.calls == [command_call(BREEZER_4S, (140, DPKind.INT, 6))]
 
-    hass.states.async_set(PID_SENSOR, "860")
     await _pid_interval_passes(hass, freezer)
     assert cloud.calls == [
         command_call(BREEZER_4S, (140, DPKind.INT, 6)),
-        command_call(BREEZER_4S, (140, DPKind.INT, 3)),
+        command_call(BREEZER_4S, (140, DPKind.INT, 4)),
     ]
 
 
@@ -422,7 +424,7 @@ async def test_pid_skips_a_step_while_the_previous_waits(
     [
         pytest.param(_new_pid_target, 2, id="new_target"),
         pytest.param(_restart_pid, 3, id="restart"),
-        pytest.param(_pick_pid_again, 5, id="start_while_running"),
+        pytest.param(_pick_pid_again, 6, id="start_while_running"),
     ],
 )
 @pytest.mark.parametrize(
@@ -450,10 +452,12 @@ async def test_pid_integral_restarts_with_a_new_target_or_start(
     since the last step. Target 800:
     - the first step, I = 0: 50 % · 6 = 3.0 → 3, the 4S's speed, so nothing is sent;
     - 29 s later no step; at 30 s I = 0.02 · 60 · 30 = 36: 86 % · 6 = 5.16 → 5.
-    The change comes at the same instant, so a kept I stays 36:
-    - new_target 820, I cleared: 20 + 0.5 · 40 = 40 % · 6 = 2.4 → 2 (kept: 4.56 → 5);
-    - restart, I cleared: 50 % → 3 (kept: 5);
-    - start_while_running, I kept: 86 % → 5 (cleared: 3).
+    The change comes 10 s later, before the next step:
+    - new_target 820, I cleared: 20 + 0.5 · 40 = 40 % · 6 = 2.4 → 2
+      (kept, I = 36 + 0.02 · 40 · 10 = 44: 84 % → 5.04 → 5);
+    - restart, I cleared: 50 % → 3 (kept, I = 36 + 0.02 · 60 · 10 = 48: 98 % → 6);
+    - start_while_running steps with I kept, 48: 98 % · 6 = 5.88 → 6
+      (cleared: 3; no step: 5 stays).
     """
     await take_steps(hass, "pid")
     freezer.tick(timedelta(seconds=29))
@@ -466,6 +470,7 @@ async def test_pid_integral_restarts_with_a_new_target_or_start(
     await hass.async_block_till_done()
     assert climate_attributes(hass, BREEZER_4S)["speed"] == 5
 
+    freezer.tick(timedelta(seconds=10))
     await change(hass)
     await hass.async_block_till_done()
 
