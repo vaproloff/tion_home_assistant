@@ -290,6 +290,7 @@ class FakeTionCloud:
         self.refreshes = 0
         self.stopped = False
         self.listeners: list[Callable[[], None]] = []
+        self.foreign_command_listeners: list[Callable[[Device], None]] = []
 
     @property
     def connected(self) -> bool:
@@ -300,6 +301,13 @@ class FakeTionCloud:
         """Register a snapshot listener; returns unsubscribe."""
         self.listeners.append(listener)
         return lambda: self.listeners.remove(listener)
+
+    def add_foreign_command_listener(
+        self, listener: Callable[[Device], None]
+    ) -> Callable[[], None]:
+        """Register a listener of the app's commands; returns unsubscribe."""
+        self.foreign_command_listeners.append(listener)
+        return lambda: self.foreign_command_listeners.remove(listener)
 
     async def async_start(self) -> None:
         """Fail if told to."""
@@ -339,6 +347,14 @@ class FakeTionCloud:
         room = self.account.room(room_id)
         assert room is not None and room.auto is not None
         self.push(set_room_auto(self.account, room_id, replace(room.auto, **changes)))
+
+    def app_command(self, device_id: str, values: Mapping[int, DPValue]) -> None:
+        """Have the device confirm a command sent by the Tion app."""
+        device = self.account.device(device_id)
+        assert device is not None
+        for listener in list(self.foreign_command_listeners):
+            listener(replace(device, dps=dict(values)))
+        self.push(set_values(self.account, device_id, values))
 
     def push(self, account: TionAccount) -> None:
         """Replace the snapshot and notify, as a push does."""

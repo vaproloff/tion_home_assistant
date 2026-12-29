@@ -67,6 +67,7 @@ def test_visible_presets(pid_configured: bool, expected: dict[str, object]) -> N
         pytest.param(SpeedBaseline(3, True), id="speed_on"),
         pytest.param(SpeedBaseline(None, False), id="unknown_speed_off"),
         pytest.param(PidBaseline(), id="pid"),
+        pytest.param(PidBaseline(is_on=False), id="held_pid"),
     ],
 )
 def test_baseline_storage_roundtrip(baseline: Baseline) -> None:
@@ -87,6 +88,11 @@ def test_baseline_storage_roundtrip(baseline: Baseline) -> None:
 def test_baseline_from_storage_drops_unknown(data: dict[str, Any] | None) -> None:
     """Restore data of another shape is dropped instead of failing."""
     assert baseline_from_storage(data) is None
+
+
+def test_pid_baseline_of_an_older_version_is_not_held() -> None:
+    """Versions up to 2026.11.0 do not store it; a guard."""
+    assert baseline_from_storage({"type": "local_pid"}) == PidBaseline()
 
 
 def _controller() -> TionPresetController:
@@ -113,8 +119,8 @@ def test_controller_lists_presets() -> None:
     assert controller.preset(PRESET_NONE) is None
 
 
-def test_activate_keeps_first_baseline() -> None:
-    """Switching between presets keeps the baseline from before the first one."""
+def test_activate_takes_the_given_baseline() -> None:
+    """Which regime to return to is the climate entity's choice."""
     controller = _controller()
 
     controller.activate("eco", SpeedBaseline(2, True))
@@ -122,7 +128,7 @@ def test_activate_keeps_first_baseline() -> None:
 
     assert controller.preset_mode == "boost"
     assert controller.active_preset() == ManualPreset(5)
-    assert controller.saved == SpeedBaseline(2, True)
+    assert controller.saved == PidBaseline()
 
 
 def test_deactivate_forgets_baseline() -> None:

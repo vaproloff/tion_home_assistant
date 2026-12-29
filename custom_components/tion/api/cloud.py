@@ -1,7 +1,8 @@
 """TionCloud: the account's live state over gRPC and NATS, and its commands."""
 
 import asyncio
-from collections.abc import Awaitable, Callable, Coroutine
+from collections import deque
+from collections.abc import Awaitable, Callable, Coroutine, Iterable
 from dataclasses import replace
 from functools import partial
 import logging
@@ -12,6 +13,7 @@ from .auth import RENEW_RETRY_INTERVAL, TionAuth, TionTokens
 from .datapoints import (
     SERVICE_STATE,
     SERVICE_UPDATE,
+    DPStateReport,
     DPUpdateResponse,
     DPValue,
     decode_state_report,
@@ -67,6 +69,16 @@ def _default_task_factory(
     return asyncio.create_task(coro, name=name)
 
 
+def _call_listeners[*Ts](
+    listeners: Iterable[Callable[[*Ts], None]], *args: *Ts
+) -> None:
+    for listener in list(listeners):
+        try:
+            listener(*args)
+        except Exception:
+            _LOGGER.exception("Error in a Tion cloud listener")
+
+
 def _discard(future: asyncio.Future[Any]) -> None:
     """Cancel an unanswered reply, or mark a failed one as retrieved."""
     if not future.done():
@@ -104,6 +116,15 @@ class TionCloud:
         self._subscriptions: dict[str, list[str]] = {}
         self._pending_queries: dict[int, asyncio.Future[None]] = {}
         self._pending_commands: dict[int, asyncio.Future[DPUpdateResponse]] = {}
+        # An answer that comes after its command timed out is still about our command.
+        self._sent_commands: deque[int] = deque(maxlen=100)
+        # Devices answer commands in order, but report a command or a poll seconds
+        # later. How many answers had come when a request was sent or answered, and
+        # which of them confirmed a datapoint last, tell a stale report.
+        self._answers = 0
+        self._as_of: dict[int, int] = {}
+        self._confirmed: dict[tuple[str, int], int] = {}
+        self._foreign_command_listeners: list[Callable[[Device], None]] = []
         self._listeners: list[Callable[[], None]] = []
         self._room_locks: dict[UUID, asyncio.Lock] = {}
         # Server time of the answer to our last auto mode write, per room.
@@ -135,6 +156,17 @@ class TionCloud:
     def auth_error(self) -> TionAuthError | None:
         """Return the remembered refusal or stale-streak error, None once renewed."""
         return self._auth.renew_error
+
+    def add_foreign_command_listener(
+        self, listener: Callable[[Device], None]
+    ) -> Callable[[], None]:
+        """Call listener when a device confirms a command from elsewhere, e.g. the app.
+
+        It gets the device with nothing but the confirmed datapoints, before the
+        account takes them. Reports and polls are no such news: they may lag behind.
+        """
+        self._foreign_command_listeners.append(listener)
+        return lambda: self._foreign_command_listeners.remove(listener)
 
     def add_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
         """Call listener after every change of the snapshot; returns unsubscribe."""
@@ -196,6 +228,8 @@ class TionCloud:
             asyncio.get_running_loop().create_future()
         )
         self._pending_commands[command_id] = future
+        self._sent_commands.append(command_id)
+        self._remember_as_of(command_id)
         try:
             await connection.async_publish(
                 device_subject(location.sid, SERVICE_UPDATE, command.device_id),
@@ -460,6 +494,7 @@ class TionCloud:
         command_id = new_command_id()
         future = asyncio.get_running_loop().create_future()
         self._pending_queries[command_id] = future
+        self._remember_as_of(command_id)
         try:
             await connection.async_publish(
                 device_subject(location.sid, SERVICE_STATE, device.id),
@@ -480,11 +515,17 @@ class TionCloud:
         try:
             if service == SERVICE_STATE:
                 report = decode_state_report(payload)
-                self._merge(device_id, report.dps)
+                self._merge(device_id, self._fresh(device_id, report))
                 self._resolve(self._pending_queries, report.original_command_id, None)
             elif service == SERVICE_UPDATE:
                 response = decode_update_response(payload)
                 if response.success:
+                    if response.original_command_id not in self._sent_commands:
+                        self._notify_foreign_command(device_id, response.dps)
+                    self._answers += 1
+                    self._remember_as_of(response.original_command_id)
+                    for value in response.dps:
+                        self._confirmed[device_id, value.dp_id] = self._answers
                     self._merge(device_id, response.dps)
                 self._resolve(
                     self._pending_commands, response.original_command_id, response
@@ -493,6 +534,22 @@ class TionCloud:
                 _LOGGER.debug("Ignoring %s message from %s", service, device_id)
         except TionApiError as err:
             _LOGGER.warning("Skipping malformed message on %s: %s", subject, err)
+
+    def _remember_as_of(self, request_id: int) -> None:
+        if not request_id:
+            return
+        self._as_of[request_id] = self._answers
+        if len(self._as_of) > 200:
+            del self._as_of[next(iter(self._as_of))]
+
+    def _fresh(self, device_id: str, report: DPStateReport) -> tuple[DPValue, ...]:
+        """Drop the values that a later answer has already replaced."""
+        as_of = self._as_of.get(report.original_command_id, self._answers)
+        return tuple(
+            value
+            for value in report.dps
+            if self._confirmed.get((device_id, value.dp_id), 0) <= as_of
+        )
 
     def _on_location_event(self, subject: str, payload: bytes) -> None:
         if (parsed := parse_location_event(subject)) is None:
@@ -665,8 +722,11 @@ class TionCloud:
         self._notify()
 
     def _notify(self) -> None:
-        for listener in list(self._listeners):
-            try:
-                listener()
-            except Exception:
-                _LOGGER.exception("Error in a Tion cloud listener")
+        _call_listeners(self._listeners)
+
+    def _notify_foreign_command(
+        self, device_id: str, values: tuple[DPValue, ...]
+    ) -> None:
+        if (device := self._account.device(device_id)) is not None:
+            confirmed = replace(device, dps={value.dp_id: value for value in values})
+            _call_listeners(self._foreign_command_listeners, confirmed)

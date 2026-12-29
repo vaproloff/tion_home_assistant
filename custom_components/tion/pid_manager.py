@@ -103,6 +103,7 @@ class TionPidManager:
             ).items()
             if is_pid_set_up(pid_options)
         }
+        self._stopped = False
         self._unsub_coordinator = coordinator.async_add_listener(
             self._handle_coordinator_update
         )
@@ -125,6 +126,9 @@ class TionPidManager:
         """Let local PID drive the breezer; a running PID just steps now."""
         if (pid := self._pids.get(breezer_id)) is None:
             raise ValueError("Local PID is not set up for this breezer")
+        if self._stopped:
+            # A change of the regime may end after the entry is unloaded.
+            return
         if not pid.active:
             pid.active = True
             pid.controller.reset()
@@ -224,7 +228,8 @@ class TionPidManager:
 
     @callback
     def async_stop(self) -> None:
-        """Stop every PID and stop following the coordinator."""
+        """Stop every PID for good and stop following the coordinator."""
+        self._stopped = True
         self._unsub_coordinator()
         for breezer_id in self._pids:
             self.stop(breezer_id)

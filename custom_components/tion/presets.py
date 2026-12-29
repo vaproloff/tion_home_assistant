@@ -75,7 +75,9 @@ class SpeedBaseline:
 
 @dataclass(frozen=True, slots=True)
 class PidBaseline:
-    """The breezer ran under local PID."""
+    """Local PID ran, or waited for the breezer to be turned on."""
+
+    is_on: bool = True
 
 
 type Baseline = SpeedBaseline | PidBaseline
@@ -84,7 +86,7 @@ type Baseline = SpeedBaseline | PidBaseline
 def baseline_to_storage(baseline: Baseline) -> dict[str, Any]:
     """Serialize a baseline for the climate entity's restore data."""
     if isinstance(baseline, PidBaseline):
-        return {"type": TionPresetType.LOCAL_PID.value}
+        return {"type": TionPresetType.LOCAL_PID.value, "is_on": baseline.is_on}
     return {
         "type": TionPresetType.MANUAL.value,
         "speed": baseline.speed,
@@ -98,7 +100,7 @@ def baseline_from_storage(data: Mapping[str, Any] | None) -> Baseline | None:
         return None
     match data.get("type"):
         case TionPresetType.LOCAL_PID:
-            return PidBaseline()
+            return PidBaseline(data.get("is_on") is not False)
         case TionPresetType.MANUAL:
             speed = data.get("speed")
             is_on = data.get("is_on")
@@ -148,9 +150,8 @@ class TionPresetController:
         return self._presets.get(self._active)
 
     def activate(self, name: str, baseline: Baseline) -> None:
-        """Make a preset active; the baseline is kept from the first activation."""
-        if self._active == PRESET_NONE:
-            self._saved = baseline
+        """Make a preset active; leaving it returns to the baseline."""
+        self._saved = baseline
         self._active = name
 
     def deactivate(self) -> None:
