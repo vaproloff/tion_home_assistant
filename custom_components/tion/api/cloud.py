@@ -58,6 +58,9 @@ _LOGGER = logging.getLogger(__name__)
 REPLY_TIMEOUT = 10.0
 RECONNECT_DELAYS = (1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 60.0)
 STRUCTURE_REFRESH_DELAY = 5.0
+# How many of our latest requests a late answer or report is recognized by.
+SENT_COMMANDS_KEPT = 100
+REQUESTS_KEPT = 200
 NATS_USER_PREFIX = "mapp"
 
 type Connector = Callable[..., Awaitable[NatsConnection]]
@@ -117,7 +120,7 @@ class TionCloud:
         self._pending_queries: dict[int, asyncio.Future[None]] = {}
         self._pending_commands: dict[int, asyncio.Future[DPUpdateResponse]] = {}
         # An answer that comes after its command timed out is still about our command.
-        self._sent_commands: deque[int] = deque(maxlen=100)
+        self._sent_commands: deque[int] = deque(maxlen=SENT_COMMANDS_KEPT)
         # Devices answer commands in order, but report a command or a poll seconds
         # later. How many answers had come when a request was sent or answered, and
         # which of them confirmed a datapoint last, tell a stale report.
@@ -540,7 +543,7 @@ class TionCloud:
         if not request_id:
             return
         self._as_of[request_id] = self._answers
-        if len(self._as_of) > 200:
+        if len(self._as_of) > REQUESTS_KEPT:
             del self._as_of[next(iter(self._as_of))]
 
     def _fresh(self, device_id: str, report: DPStateReport) -> tuple[DPValue, ...]:

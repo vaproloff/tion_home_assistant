@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import AsyncIterator, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
 
 from homeassistant.components.climate import (
     FAN_AUTO,
@@ -414,7 +414,8 @@ class TionClimate(TionEntity[Breezer], ClimateEntity, RestoreEntity):
 
     async def _async_enter_preset(self, name: str) -> None:
         preset = self._presets.preset(name)
-        assert preset is not None  # HA checks the name against preset_modes
+        if TYPE_CHECKING:  # HA checks the name against preset_modes
+            assert preset is not None
         baseline = self._baseline()
         if isinstance(preset, ManualPreset):
             await self._async_run_at(preset.speed)

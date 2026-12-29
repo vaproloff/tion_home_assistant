@@ -1,12 +1,12 @@
 """Adds config flow (UI flow) for Tion component."""
 
 from collections.abc import Awaitable, Callable, Mapping
-from functools import cached_property
 import hashlib
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import probatio
+from propcache.api import cached_property
 
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import (
@@ -36,6 +36,7 @@ from .api.auth import (
 )
 from .api.device_key import TionDeviceKey
 from .api.exceptions import TionConnectionError
+from .api.model import TionAccount
 from .api.views import Breezer, view
 from .captcha_view import (
     CAPTCHA_STEP_ID,
@@ -80,7 +81,7 @@ from .const import (
     TionPresetType,
 )
 from .coordinator import TionConfigEntry, async_forget_failed_starts
-from .pid_manager import is_pid_set_up
+from .pid_manager import breezer_speed_max, is_pid_set_up
 from .session import async_create_auth
 
 _LOGGER = logging.getLogger(__name__)
@@ -423,7 +424,8 @@ class TionOptionsFlow(OptionsFlowWithReload):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Offer the local PID actions the breezer can take."""
-        assert self._breezer_guid is not None
+        if TYPE_CHECKING:
+            assert self._breezer_guid is not None
         menu_options = ["breezer"]
         sensor = "—"
         if self._pid_configured(self._breezer_guid):
@@ -446,7 +448,8 @@ class TionOptionsFlow(OptionsFlowWithReload):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Remove local PID from the breezer."""
-        assert self._breezer_guid is not None
+        if TYPE_CHECKING:
+            assert self._breezer_guid is not None
         pid_breezers = dict(self._options.get(CONF_PID_BREEZERS, {}))
         pid_breezers.pop(self._breezer_guid, None)
         self._pid_removed.add(self._breezer_guid)
@@ -506,7 +509,8 @@ class TionOptionsFlow(OptionsFlowWithReload):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Offer the preset actions the breezer can take."""
-        assert self._breezer_guid is not None
+        if TYPE_CHECKING:
+            assert self._breezer_guid is not None
         configured = self._breezer_presets(self._breezer_guid)
         menu_options = []
         if self._available_preset_names():
@@ -722,26 +726,29 @@ class TionOptionsFlow(OptionsFlowWithReload):
             }
         return {**self._options, CONF_PID_BREEZERS: pid_breezers}
 
+    @property
+    def _account(self) -> TionAccount:
+        """Return the account of the config entry, an empty one until it is loaded."""
+        if self.config_entry.state is not ConfigEntryState.LOADED:
+            return TionAccount()
+        return self.config_entry.runtime_data.data
+
     def _breezers(self) -> list[Breezer]:
         """Return the breezers of the loaded config entry."""
-        if self.config_entry.state is not ConfigEntryState.LOADED:
-            return []
-        account = self.config_entry.runtime_data.data
         return [
             device_view
-            for device in account.devices()
+            for device in self._account.devices()
             if isinstance(device_view := view(device), Breezer)
         ]
 
-    def _breezer_max_speed(self, breezer_guid: str | None) -> int:
-        """Return the max speed of a breezer (defaults to 6)."""
-        for breezer in self._breezers():
-            if breezer.id == breezer_guid and breezer.speed_max is not None:
-                return breezer.speed_max
-        return 6
+    def _breezer_max_speed(self, breezer_guid: str) -> int:
+        """Return the top speed a preset of the breezer may have."""
+        return breezer_speed_max(self._account, breezer_guid)
 
     def _preset_schema(self) -> probatio.Schema:
         """Return the config schema for the current preset type."""
+        if TYPE_CHECKING:
+            assert self._breezer_guid is not None
         presets = self._breezer_presets(self._breezer_guid)
         preset = presets.get(self._preset_name, {}) if self._preset_name else {}
         max_speed = self._breezer_max_speed(self._breezer_guid)
