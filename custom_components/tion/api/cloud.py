@@ -2,7 +2,7 @@
 
 import asyncio
 from collections import deque
-from collections.abc import Awaitable, Callable, Coroutine, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import replace
 from functools import partial
 import logging
@@ -39,7 +39,7 @@ from .exceptions import (
     TionError,
 )
 from .model import AutoControl, AutoControlAlgorithm, Device, Location, TionAccount
-from .nats import DisconnectCallback, NatsConnection, TaskFactory
+from .nats import DisconnectCallback, NatsConnection, TaskFactory, default_task_factory
 from .profiles import METHOD_GET_PROFILES, SVC_PROFILES, DeviceProfile, decode_profiles
 from .structure import (
     EVENT_AUTO_CONTROL_CHANGED,
@@ -83,12 +83,6 @@ class Connector(Protocol):
         """Open an authenticated connection."""
 
 
-def _default_task_factory(
-    coro: Coroutine[Any, Any, None], name: str
-) -> asyncio.Task[None]:
-    return asyncio.create_task(coro, name=name)
-
-
 def _call_listeners[*Ts](
     listeners: Iterable[Callable[[*Ts], None]], *args: *Ts
 ) -> None:
@@ -122,7 +116,7 @@ class TionCloud:
         """Bind the cloud to a transport and a logged-in session."""
         self._transport = transport
         self._auth = auth
-        self._create_task = create_task or _default_task_factory
+        self._create_task = create_task or default_task_factory
         self._connect_nats = connect
         self._sleep = sleep
         self._profiles: dict[UUID, DeviceProfile] = {}
@@ -156,11 +150,8 @@ class TionCloud:
         self._reconnect_task: asyncio.Task[None] | None = None
         self._structure_task: asyncio.Task[None] | None = None
         self._started = False
-        self._stopped = False
         self._renew_wakeup = asyncio.Event()
-        self._unsub_tokens: Callable[[], None] | None = auth.add_update_listener(
-            self._on_tokens
-        )
+        self._unsub_tokens: Callable[[], None] | None = None
 
     @property
     def account(self) -> TionAccount:
@@ -196,7 +187,7 @@ class TionCloud:
 
     async def async_start(self) -> None:
         """Load profiles and structure, open the live channel, poll devices."""
-        self._stopped = False
+        self._unsub_tokens = self._auth.add_update_listener(self._on_tokens)
         try:
             await self._load_profiles()
             await self._connect()
@@ -220,21 +211,25 @@ class TionCloud:
         self._rebuild()
 
     async def async_stop(self) -> None:
-        """Close the live channel and cancel background work."""
+        """Close the live channel, cancel background work and wait for it to end."""
         self._started = False
-        self._stopped = True
         if self._unsub_tokens is not None:
             self._unsub_tokens()
             self._unsub_tokens = None
-        for task in (self._reconnect_task, self._structure_task):
-            if task is not None:
-                task.cancel()
+        tasks = [
+            task
+            for task in (self._reconnect_task, self._structure_task)
+            if task is not None
+        ]
+        for task in tasks:
+            task.cancel()
         self._fail_pending(TionConnectionError("Tion cloud stopped"))
         self._attempt = None
         if (connection := self._connection) is not None:
             self._connection = None
             await connection.async_close()
         self._set_connected(False)
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     async def async_command(self, command: DeviceCommand) -> None:
         """Send datapoint values to a device and wait for its answer."""
@@ -657,7 +652,7 @@ class TionCloud:
 
     async def _reconnect(self) -> None:
         attempt = 0
-        while not self._stopped:
+        while self._started:
             await self._sleep(RECONNECT_DELAYS[min(attempt, len(RECONNECT_DELAYS) - 1)])
             try:
                 await self._connect()

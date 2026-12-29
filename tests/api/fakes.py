@@ -1,7 +1,7 @@
 """Fake gRPC and NATS for the Tion core, with simulated devices."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -10,6 +10,7 @@ from custom_components.tion.api.auth import TionTokens
 from custom_components.tion.api.datapoints import DPKind, DPValue, decode_dp_value
 from custom_components.tion.api.device_key import TionDeviceKey
 from custom_components.tion.api.exceptions import TionConnectionError, TionError
+from custom_components.tion.api.nats import TaskFactory
 from custom_components.tion.api.protobuf import (
     ProtoMessage,
     encode_bytes,
@@ -354,3 +355,20 @@ class FakeBroker:
                 values = [decode_dp_value(item) for item in message.get_messages(4)]
                 answer = update_response(command_id, *values)
             connection.deliver(f"hw.tx.{sid}.dpu.{device_id}", answer)
+
+
+class TaskRecorder:
+    """A task factory that keeps every task it creates."""
+
+    def __init__(self, create_task: TaskFactory) -> None:
+        """Create the tasks with create_task."""
+        self._create_task = create_task
+        self.tasks: list[asyncio.Task[None]] = []
+
+    def __call__(
+        self, coro: Coroutine[Any, Any, None], name: str
+    ) -> asyncio.Task[None]:
+        """Create the task and keep it."""
+        task = self._create_task(coro, name)
+        self.tasks.append(task)
+        return task

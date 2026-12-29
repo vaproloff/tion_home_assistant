@@ -31,11 +31,20 @@ type MessageCallback = Callable[[str, bytes], None]
 type DisconnectCallback = Callable[[TionError], None]
 type TaskFactory = Callable[[Coroutine[Any, Any, None], str], asyncio.Task[None]]
 
+_background_tasks: set[asyncio.Task[None]] = set()
 
-def _default_task_factory(
+
+def default_task_factory(
     coro: Coroutine[Any, Any, None], name: str
 ) -> asyncio.Task[None]:
-    return asyncio.create_task(coro, name=name)
+    """Start a task and keep it referenced until it ends.
+
+    The event loop holds tasks only weakly; an unreferenced one may be collected.
+    """
+    task = asyncio.create_task(coro, name=name)
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+    return task
 
 
 def nats_error(text: str) -> TionError:
@@ -100,7 +109,7 @@ class NatsConnection:
         connection = cls(
             ws,
             on_disconnect,
-            create_task or _default_task_factory,
+            create_task or default_task_factory,
             ping_interval,
             pong_timeout,
         )
@@ -224,14 +233,13 @@ class NatsConnection:
         self._on_disconnect(error)
 
     async def _shutdown(self) -> None:
-        current = asyncio.current_task()
         for task in self._tasks:
-            if task is not current:
-                task.cancel()
+            task.cancel()
         for pong in self._pongs:
             pong.cancel()
         self._pongs.clear()
         await self._ws.close()
+        await asyncio.gather(*self._tasks, return_exceptions=True)
 
     def _feed(self, data: bytes) -> None:
         self._buffer += data

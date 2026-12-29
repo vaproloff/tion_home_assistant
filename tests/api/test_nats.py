@@ -15,6 +15,8 @@ from custom_components.tion.api.exceptions import (
 )
 from custom_components.tion.api.nats import NatsConnection, TaskFactory, nats_error
 
+from .fakes import TaskRecorder  # noqa: TID251
+
 # The scripted NATS server listens on a local socket.
 pytestmark = pytest.mark.usefixtures("socket_enabled")
 
@@ -469,6 +471,25 @@ async def test_permissions_violation_keeps_connection(
     assert disconnects.errors == []
     assert not connection.closed
     await connection.async_close()
+
+
+async def test_close_waits_for_its_tasks(
+    server: FakeNatsServer, session: ClientSession, task_recorder: TaskRecorder
+) -> None:
+    """Closing returns once the reader and the keepalive have ended; a guard.
+
+    Closing the WebSocket waits for the server's answer, which already gives the
+    cancelled tasks the turn they need to end.
+    """
+    connection = await _connect(server, session, task_recorder)
+
+    await connection.async_close()
+
+    assert [task.get_name() for task in task_recorder.tasks] == [
+        "tion_nats_reader",
+        "tion_nats_keepalive",
+    ]
+    assert all(task.done() for task in task_recorder.tasks)
 
 
 async def test_close_is_silent_and_final(

@@ -47,6 +47,7 @@ from .fakes import (  # noqa: TID251
     FakeBroker,
     FakeNats,
     FakeTransport,
+    TaskRecorder,
     catalog_renaming,
     cloud_structure,
 )
@@ -1229,25 +1230,26 @@ async def test_stop_during_renew_wait(
     assert harness.sleeps == [1.0, RENEW_RETRY_INTERVAL]
 
 
-async def test_stop_unsubscribes_from_token_updates(harness: Harness) -> None:
-    """Guard: a stopped cloud no longer hears about renewals."""
-    await harness.cloud.async_start()
-    await harness.cloud.async_stop()
-    before = harness.notifications
+async def test_cloud_follows_tokens_only_while_started(harness: Harness) -> None:
+    """Renewals reach the listeners only between start and stop.
 
+    While started, every renewal is news, so the HA layer can re-read auth_error.
+    """
     await harness.auth.async_renew_access()
 
-    assert harness.notifications == before
+    assert harness.notifications == 0
 
-
-async def test_token_update_notifies_listeners(harness: Harness) -> None:
-    """Every renewal reaches the listeners so the HA layer can re-read auth_error."""
     await harness.cloud.async_start()
     before = harness.notifications
-
     await harness.auth.async_renew_access()
 
     assert harness.notifications == before + 1
+
+    await harness.cloud.async_stop()
+    before = harness.notifications
+    await harness.auth.async_renew_access()
+
+    assert harness.notifications == before
 
 
 async def test_stop(harness: Harness) -> None:
@@ -1263,6 +1265,26 @@ async def test_stop(harness: Harness) -> None:
     assert not harness.cloud.connected
     assert len(harness.broker.connections) == 1
     assert harness.sleeps == []
+
+
+async def test_stop_waits_for_its_tasks(
+    transport: FakeTransport, auth: TionAuth, task_recorder: TaskRecorder
+) -> None:
+    """Stop returns once the background work it cancelled has ended."""
+    harness = Harness(transport, auth, task_recorder)
+    await harness.cloud.async_start()
+    harness.hold.update({1.0, cloud_module.STRUCTURE_REFRESH_DELAY})
+    harness.broker.last.deliver(f"app.location.{SID}.DeviceRegistered", b"")
+    harness.broker.last.drop(TionConnectionError("gone"))
+    await _eventually(lambda: len(harness.held) == 2)
+
+    await harness.cloud.async_stop()
+
+    assert sorted(task.get_name() for task in task_recorder.tasks) == [
+        "tion_cloud_reconnect",
+        "tion_cloud_structure",
+    ]
+    assert all(task.done() for task in task_recorder.tasks)
 
 
 async def test_listeners(harness: Harness) -> None:
