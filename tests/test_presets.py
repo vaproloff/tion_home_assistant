@@ -77,13 +77,12 @@ def test_baseline_storage_roundtrip(baseline: Baseline) -> None:
 @pytest.mark.parametrize(
     "data",
     [
-        pytest.param(None, id="none"),
         pytest.param({}, id="empty"),
         pytest.param({"type": "auto", "min_speed": 1, "max_speed": 3}, id="old_auto"),
         pytest.param({"type": "manual", "speed": "3", "is_on": True}, id="bad_speed"),
     ],
 )
-def test_baseline_from_storage_drops_unknown(data: dict[str, Any] | None) -> None:
+def test_baseline_from_storage_drops_unknown(data: dict[str, Any]) -> None:
     """Restore data of another shape is dropped instead of failing."""
     assert baseline_from_storage(data) is None
 

@@ -11,10 +11,10 @@ from .profiles import DPSpec, DPType
 FILTER_RESOURCE_SECONDS = 15_552_000  # 180 days, the filter life of every breezer
 TARGET_TEMPERATURE_RANGE = (0.0, 30.0)
 
-BREEZER_PRODUCTS = frozenset({"b4s_ble", "br3s_rf", "o2_rf"})
-STATION_PRODUCTS = frozenset({"bs3xx_rf", "bs4xx_rf", "thco2_rf"})
-# Used only when the breezer does not report fan_speed_maxavail.
+# Breezer models and their top speed, for a breezer that does not report one.
 _SPEED_MAX_FALLBACK = {"b4s_ble": 6, "br3s_rf": 6, "o2_rf": 4}
+BREEZER_PRODUCTS = frozenset(_SPEED_MAX_FALLBACK)
+STATION_PRODUCTS = frozenset({"bs3xx_rf", "bs4xx_rf", "thco2_rf"})
 
 _CLIMATIC_HEATER_INSTALLED = 0
 _CLIMATIC_FILTER_REPLACE = 2

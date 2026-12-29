@@ -1,5 +1,7 @@
 """Tests for Tion local PID calculation."""
 
+import math
+
 import pytest
 
 from custom_components.tion.pid import PidCoefficients, PidController
@@ -58,6 +60,35 @@ def test_pid_speed_limits(
     )
 
     assert output.speed == speed
+
+
+@pytest.mark.parametrize(
+    ("coefficients", "source_co2"),
+    [
+        pytest.param(PROPORTIONAL, 1000, id="full_output"),
+        pytest.param(
+            PidCoefficients(kp=math.inf, ki=0.0, kd=0.0), 800, id="output_not_a_number"
+        ),
+    ],
+)
+def test_pid_without_an_allowed_speed(
+    coefficients: PidCoefficients, source_co2: int
+) -> None:
+    """A top limit of 0 gives speed 0, whatever the output; full_output is a guard.
+
+    The options form accepts an infinite coefficient: at the target its output is
+    NaN, which round() cannot turn into a speed.
+    """
+    output = PidController(coefficients).calculate(
+        source_co2=source_co2,
+        target_co2=800,
+        speed_min=1,
+        speed_max=0,
+        device_max_speed=6,
+        now=0,
+    )
+
+    assert output.speed == 0
 
 
 def test_pid_output_exposes_calculation_terms() -> None:

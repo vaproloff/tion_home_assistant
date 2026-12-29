@@ -531,15 +531,16 @@ class TionClimate(TionEntity[Breezer], ClimateEntity, RestoreEntity):
             # Turned on meanwhile, it wins over what ran before.
             return
         breezer_id = self.device_view.id
-        preset = self._presets.preset(data.preset_mode) if data.preset_mode else None
         baseline = data.preset_baseline
         if isinstance(baseline, PidBaseline) and not self._pid.is_configured(
             breezer_id
         ):
             baseline = None
-        if preset is not None and baseline is not None:
-            if TYPE_CHECKING:  # the preset was found by this name
-                assert data.preset_mode is not None
+        if (
+            data.preset_mode
+            and (preset := self._presets.preset(data.preset_mode)) is not None
+            and baseline is not None
+        ):
             self._presets.activate(data.preset_mode, baseline)
             if isinstance(preset, PidPreset):
                 self._pid.set_preset_limits(

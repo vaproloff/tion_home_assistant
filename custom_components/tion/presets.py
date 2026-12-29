@@ -87,10 +87,8 @@ def baseline_to_storage(baseline: Baseline) -> dict[str, Any]:
     return {"type": TionPresetType.MANUAL.value, "speed": baseline.speed}
 
 
-def baseline_from_storage(data: Mapping[str, Any] | None) -> Baseline | None:
+def baseline_from_storage(data: Mapping[str, Any]) -> Baseline | None:
     """Rebuild a stored baseline; None for anything else, e.g. an older format."""
-    if not data:
-        return None
     match data.get("type"):
         case TionPresetType.LOCAL_PID:
             return PidBaseline()
