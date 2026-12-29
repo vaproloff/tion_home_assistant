@@ -42,6 +42,12 @@ for module in pkgutil.walk_packages(package.__path__, "custom_components.tion.")
             id="class",
         ),
         pytest.param(
+            "The deprecated argument hass was passed to async_foo from tion. Use"
+            " async_foo without hass argument instead",
+            True,
+            id="argument",
+        ),
+        pytest.param(
             "custom_components.tion.climate::TionClimate provides the deprecated"
             " target_temperature, this will stop working in Home Assistant 2027.11.0",
             True,
@@ -61,7 +67,10 @@ for module in pkgutil.walk_packages(package.__path__, "custom_components.tion.")
     ],
 )
 def test_reports_are_recognized(message: str, reported: bool) -> None:
-    """Every wording of HA's reports about this integration counts as one."""
+    """Every wording of HA's reports about this integration counts as one.
+
+    The constant, usage and another_integration cases are each a guard.
+    """
     assert (DEPRECATION_REPORT.search(message) is not None) is reported
 
 

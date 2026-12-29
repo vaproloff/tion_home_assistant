@@ -73,7 +73,7 @@ def pid_options(breezer_id: str = BREEZER_4S, **overrides: Any) -> dict[str, Any
 
 # HA words its reports by what is deprecated and by where it notices the use.
 DEPRECATION_REPORT = re.compile(
-    r"The deprecated .+ was \w+ from tion\."
+    r"The deprecated .+ was .+ from tion\."
     r"|custom_components\.tion\S* provides the deprecated "
     r"|Detected that custom integration 'tion'"
 )
