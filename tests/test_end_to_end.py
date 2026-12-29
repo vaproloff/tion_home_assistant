@@ -11,9 +11,10 @@ from custom_components.tion.api.datapoints import DPKind, DPValue
 from custom_components.tion.api.nats import TaskFactory
 from custom_components.tion.const import DOMAIN
 from homeassistant.components.climate import (
-    ATTR_FAN_MODE,
     DOMAIN as CLIMATE_DOMAIN,
-    SERVICE_SET_FAN_MODE,
+    ClimateEntityStateAttribute,
+    ClimateService,
+    ClimateServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, Platform
@@ -88,18 +89,28 @@ async def test_state_command_push_and_unload(
     """Polled state shows up, a command is confirmed, a push lands, unload stops."""
     assert loaded_entry.state is ConfigEntryState.LOADED
     assert _state(hass, Platform.SENSOR, f"{STATION}_co2").state == "405"
-    assert _state(hass, Platform.CLIMATE, BREEZER).attributes[ATTR_FAN_MODE] == "1"
+    assert (
+        _state(hass, Platform.CLIMATE, BREEZER).attributes[
+            ClimateEntityStateAttribute.FAN_MODE
+        ]
+        == "1"
+    )
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_FAN_MODE,
+        ClimateService.SET_FAN_MODE,
         {
             ATTR_ENTITY_ID: entity_id(hass, Platform.CLIMATE, BREEZER),
-            ATTR_FAN_MODE: "3",
+            ClimateServiceArgument.FAN_MODE: "3",
         },
         blocking=True,
     )
-    assert _state(hass, Platform.CLIMATE, BREEZER).attributes[ATTR_FAN_MODE] == "3"
+    assert (
+        _state(hass, Platform.CLIMATE, BREEZER).attributes[
+            ClimateEntityStateAttribute.FAN_MODE
+        ]
+        == "3"
+    )
 
     broker.last.deliver(
         f"hw.tx.{SID}.dps.{STATION}",
@@ -115,10 +126,10 @@ async def test_state_command_push_and_unload(
 async def _set_fan_mode(hass: HomeAssistant, fan_mode: str) -> None:
     await hass.services.async_call(
         CLIMATE_DOMAIN,
-        SERVICE_SET_FAN_MODE,
+        ClimateService.SET_FAN_MODE,
         {
             ATTR_ENTITY_ID: entity_id(hass, Platform.CLIMATE, BREEZER),
-            ATTR_FAN_MODE: fan_mode,
+            ClimateServiceArgument.FAN_MODE: fan_mode,
         },
         blocking=True,
     )
@@ -144,11 +155,21 @@ async def test_breezer_whose_profile_left_the_catalog(
     )
     assert device_entry is not None
     assert device_entry.model == "Breezer 4S"
-    assert _state(hass, Platform.CLIMATE, BREEZER).attributes[ATTR_FAN_MODE] == "1"
+    assert (
+        _state(hass, Platform.CLIMATE, BREEZER).attributes[
+            ClimateEntityStateAttribute.FAN_MODE
+        ]
+        == "1"
+    )
 
     await _set_fan_mode(hass, "3")
 
-    assert _state(hass, Platform.CLIMATE, BREEZER).attributes[ATTR_FAN_MODE] == "3"
+    assert (
+        _state(hass, Platform.CLIMATE, BREEZER).attributes[
+            ClimateEntityStateAttribute.FAN_MODE
+        ]
+        == "3"
+    )
 
 
 @pytest.mark.parametrize("options", [pytest.param(pid_options(BREEZER), id="pid")])
@@ -162,7 +183,10 @@ async def test_local_pid_drives_the_breezer_until_room_auto(
     await hass.async_block_till_done()
 
     attributes = _state(hass, Platform.CLIMATE, BREEZER).attributes
-    assert (attributes[ATTR_FAN_MODE], attributes["speed"]) == ("local_pid", 6)
+    assert (attributes[ClimateEntityStateAttribute.FAN_MODE], attributes["speed"]) == (
+        "local_pid",
+        6,
+    )
 
     broker.last.deliver(
         f"app.location.{SID}.AutoControlChanged",
@@ -173,4 +197,7 @@ async def test_local_pid_drives_the_breezer_until_room_auto(
     await hass.async_block_till_done()
 
     attributes = _state(hass, Platform.CLIMATE, BREEZER).attributes
-    assert (attributes[ATTR_FAN_MODE], attributes["pid_active"]) == ("auto", False)
+    assert (
+        attributes[ClimateEntityStateAttribute.FAN_MODE],
+        attributes["pid_active"],
+    ) == ("auto", False)

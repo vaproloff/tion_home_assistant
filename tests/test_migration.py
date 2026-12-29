@@ -25,7 +25,7 @@ from custom_components.tion.const import (
     CONF_PRESETS,
     DOMAIN,
 )
-from homeassistant.components.climate import ATTR_FAN_MODE, ATTR_PRESET_MODE
+from homeassistant.components.climate import ClimateEntityStateAttribute
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_SCAN_INTERVAL, Platform
 from homeassistant.core import HomeAssistant, State
@@ -743,9 +743,9 @@ async def test_old_climate_restore_payload_resumes_pid(
     state = hass.states.get(climate)
     assert state is not None
     assert (
-        state.attributes[ATTR_FAN_MODE],
+        state.attributes[ClimateEntityStateAttribute.FAN_MODE],
         state.attributes["pid_active"],
-        state.attributes[ATTR_PRESET_MODE],
+        state.attributes[ClimateEntityStateAttribute.PRESET_MODE],
     ) == ("local_pid", True, "none")
 
 

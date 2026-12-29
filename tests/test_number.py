@@ -16,10 +16,10 @@ from custom_components.tion.const import (
     DOMAIN,
 )
 from homeassistant.components.number import (
-    ATTR_MAX,
-    ATTR_VALUE,
     DOMAIN as NUMBER_DOMAIN,
-    SERVICE_SET_VALUE,
+    NumberEntityCapabilityAttribute,
+    NumberService,
+    NumberServiceArgument,
 )
 from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
@@ -81,10 +81,10 @@ def _state(hass: HomeAssistant, unique_id: str) -> str:
 async def _set(hass: HomeAssistant, unique_id: str, value: float) -> None:
     await hass.services.async_call(
         NUMBER_DOMAIN,
-        SERVICE_SET_VALUE,
+        NumberService.SET_VALUE,
         {
             ATTR_ENTITY_ID: entity_id(hass, Platform.NUMBER, unique_id),
-            ATTR_VALUE: value,
+            NumberServiceArgument.VALUE: value,
         },
         blocking=True,
     )
@@ -153,7 +153,7 @@ async def test_station_speed_limit_range(
     """Station speed limits reach the top speed of the room's fastest breezer."""
     state = hass.states.get(entity_id(hass, Platform.NUMBER, unique_id))
 
-    assert state.attributes[ATTR_MAX] == top
+    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == top
 
 
 @pytest.mark.parametrize(
@@ -320,4 +320,4 @@ async def test_pid_speed_limit_range(
     """PID speed limits reach the breezer's top speed."""
     state = hass.states.get(entity_id(hass, Platform.NUMBER, unique_id))
 
-    assert state.attributes[ATTR_MAX] == top
+    assert state.attributes[NumberEntityCapabilityAttribute.MAX] == top

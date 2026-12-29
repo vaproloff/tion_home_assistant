@@ -156,7 +156,7 @@
     'supported_features': 0,
     'translation_key': 'pid_target_co2',
     'unique_id': 'B4S0000001_external_target_co2',
-    'unit_of_measurement': 'ppm',
+    'unit_of_measurement': <UnitOfRatio.PARTS_PER_MILLION: 'ppm'>,
   })
 # ---
 # name: test_numbers[with_pid][number.bedroom_breezer_4s_pid_target_co2-state]
@@ -168,7 +168,7 @@
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 550,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.SLIDER: 'slider'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 10,
-      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'ppm',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfRatio.PARTS_PER_MILLION: 'ppm'>,
     }),
     'context': <ANY>,
     'entity_id': 'number.bedroom_breezer_4s_pid_target_co2',
@@ -335,7 +335,7 @@
     'supported_features': 0,
     'translation_key': 'target_co2',
     'unique_id': 'BS40000001_target_co2',
-    'unit_of_measurement': 'ppm',
+    'unit_of_measurement': <UnitOfRatio.PARTS_PER_MILLION: 'ppm'>,
   })
 # ---
 # name: test_numbers[with_pid][number.bedroom_magicair_target_co2-state]
@@ -347,7 +347,7 @@
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 550,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.SLIDER: 'slider'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 10,
-      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'ppm',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfRatio.PARTS_PER_MILLION: 'ppm'>,
     }),
     'context': <ANY>,
     'entity_id': 'number.bedroom_magicair_target_co2',
@@ -514,7 +514,7 @@
     'supported_features': 0,
     'translation_key': 'target_co2',
     'unique_id': 'MCO0000001_target_co2',
-    'unit_of_measurement': 'ppm',
+    'unit_of_measurement': <UnitOfRatio.PARTS_PER_MILLION: 'ppm'>,
   })
 # ---
 # name: test_numbers[with_pid][number.bedroom_module_co2_target_co2-state]
@@ -526,7 +526,7 @@
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 550,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.SLIDER: 'slider'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 10,
-      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'ppm',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfRatio.PARTS_PER_MILLION: 'ppm'>,
     }),
     'context': <ANY>,
     'entity_id': 'number.bedroom_module_co2_target_co2',
@@ -693,7 +693,7 @@
     'supported_features': 0,
     'translation_key': 'target_co2',
     'unique_id': 'BS30000001_target_co2',
-    'unit_of_measurement': 'ppm',
+    'unit_of_measurement': <UnitOfRatio.PARTS_PER_MILLION: 'ppm'>,
   })
 # ---
 # name: test_numbers[with_pid][number.living_room_magicair_310_target_co2-state]
@@ -705,7 +705,7 @@
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 550,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.SLIDER: 'slider'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 10,
-      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'ppm',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfRatio.PARTS_PER_MILLION: 'ppm'>,
     }),
     'context': <ANY>,
     'entity_id': 'number.living_room_magicair_310_target_co2',
@@ -872,7 +872,7 @@
     'supported_features': 0,
     'translation_key': 'target_co2',
     'unique_id': 'BS40000001_target_co2',
-    'unit_of_measurement': 'ppm',
+    'unit_of_measurement': <UnitOfRatio.PARTS_PER_MILLION: 'ppm'>,
   })
 # ---
 # name: test_numbers[without_pid][number.bedroom_magicair_target_co2-state]
@@ -884,7 +884,7 @@
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 550,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.SLIDER: 'slider'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 10,
-      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'ppm',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfRatio.PARTS_PER_MILLION: 'ppm'>,
     }),
     'context': <ANY>,
     'entity_id': 'number.bedroom_magicair_target_co2',
@@ -1051,7 +1051,7 @@
     'supported_features': 0,
     'translation_key': 'target_co2',
     'unique_id': 'MCO0000001_target_co2',
-    'unit_of_measurement': 'ppm',
+    'unit_of_measurement': <UnitOfRatio.PARTS_PER_MILLION: 'ppm'>,
   })
 # ---
 # name: test_numbers[without_pid][number.bedroom_module_co2_target_co2-state]
@@ -1063,7 +1063,7 @@
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 550,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.SLIDER: 'slider'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 10,
-      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'ppm',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfRatio.PARTS_PER_MILLION: 'ppm'>,
     }),
     'context': <ANY>,
     'entity_id': 'number.bedroom_module_co2_target_co2',
@@ -1230,7 +1230,7 @@
     'supported_features': 0,
     'translation_key': 'target_co2',
     'unique_id': 'BS30000001_target_co2',
-    'unit_of_measurement': 'ppm',
+    'unit_of_measurement': <UnitOfRatio.PARTS_PER_MILLION: 'ppm'>,
   })
 # ---
 # name: test_numbers[without_pid][number.living_room_magicair_310_target_co2-state]
@@ -1242,7 +1242,7 @@
       <NumberEntityCapabilityAttribute.MIN: 'min'>: 550,
       <NumberEntityCapabilityAttribute.MODE: 'mode'>: <NumberMode.SLIDER: 'slider'>,
       <NumberEntityCapabilityAttribute.STEP: 'step'>: 10,
-      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: 'ppm',
+      <EntityStateAttribute.UNIT_OF_MEASUREMENT: 'unit_of_measurement'>: <UnitOfRatio.PARTS_PER_MILLION: 'ppm'>,
     }),
     'context': <ANY>,
     'entity_id': 'number.living_room_magicair_310_target_co2',

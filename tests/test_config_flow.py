@@ -8,9 +8,9 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
+import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
-import voluptuous as vol  # noqa: TID251
 
 from custom_components.tion import config_flow
 from custom_components.tion.api import TionAccount
@@ -66,7 +66,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import AbortFlow, FlowResultType
 from homeassistant.helpers.config_entry_oauth2_flow import HEADER_FRONTEND_BASE
 from homeassistant.helpers.http import current_request
-from homeassistant.helpers.typing import UNDEFINED
+from homeassistant.helpers.typing import Undefined
 
 from .api.payloads import PROFILE_4S  # noqa: TID251
 from .common import setup_entry  # noqa: TID251
@@ -239,7 +239,7 @@ async def test_options_pid_form_rejects_interval_out_of_range(
 
     result = await flow.async_step_breezer()
 
-    with pytest.raises(vol.Invalid):
+    with pytest.raises(probatio.Invalid):
         result["data_schema"]({CONF_PID_INTERVAL: interval})
 
 
@@ -1060,7 +1060,7 @@ class FakeFlowConfigEntries:
     def async_update_entry(self, entry: SimpleNamespace, **changes: Any) -> bool:
         """Apply defined changes."""
         for key, value in changes.items():
-            if value is not UNDEFINED:
+            if value is not Undefined:
                 setattr(entry, key, value)
         return True
 

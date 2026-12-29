@@ -6,7 +6,7 @@ import hashlib
 import logging
 from typing import Any
 
-import voluptuous as vol
+import probatio
 
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import (
@@ -90,20 +90,20 @@ CONF_PRESET_NAME = "preset_name"
 # PID settings the number entities edit while the options flow may be open.
 PID_ENTITY_SETTINGS = (CONF_PID_MIN_SPEED, CONF_PID_MAX_SPEED, CONF_PID_TARGET_CO2)
 
-STEP_USER_SCHEMA = vol.Schema(
+STEP_USER_SCHEMA = probatio.Schema(
     {
-        vol.Required(CONF_EMAIL): str,
-        vol.Required(CONF_PASSWORD): str,
-        vol.Optional(CONF_CAPTCHA_BASE_URL): str,
+        probatio.Required(CONF_EMAIL): str,
+        probatio.Required(CONF_PASSWORD): str,
+        probatio.Optional(CONF_CAPTCHA_BASE_URL): str,
     }
 )
-STEP_REAUTH_SCHEMA = vol.Schema(
+STEP_REAUTH_SCHEMA = probatio.Schema(
     {
-        vol.Required(CONF_PASSWORD): str,
-        vol.Optional(CONF_CAPTCHA_BASE_URL): str,
+        probatio.Required(CONF_PASSWORD): str,
+        probatio.Optional(CONF_CAPTCHA_BASE_URL): str,
     }
 )
-STEP_CODE_SCHEMA = vol.Schema({vol.Required(CONF_CODE): str})
+STEP_CODE_SCHEMA = probatio.Schema({probatio.Required(CONF_CODE): str})
 
 
 class TionConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -288,7 +288,7 @@ class TionConfigFlow(ConfigFlow, domain=DOMAIN):
     def _credentials_form(
         self,
         step_id: str,
-        schema: vol.Schema,
+        schema: probatio.Schema,
         suggested: dict[str, str | None],
         errors: dict[str, str],
         placeholders: dict[str, str] | None = None,
@@ -539,16 +539,16 @@ class TionOptionsFlow(OptionsFlowWithReload):
 
         return self.async_show_form(
             step_id="preset_add",
-            data_schema=vol.Schema(
+            data_schema=probatio.Schema(
                 {
-                    vol.Required(CONF_PRESET_NAME): selector.SelectSelector(
+                    probatio.Required(CONF_PRESET_NAME): selector.SelectSelector(
                         selector.SelectSelectorConfig(
                             options=available,
                             mode=selector.SelectSelectorMode.DROPDOWN,
                             translation_key="preset_name_selector",
                         )
                     ),
-                    vol.Required(
+                    probatio.Required(
                         CONF_PRESET_TYPE, default=TionPresetType.MANUAL.value
                     ): selector.SelectSelector(
                         selector.SelectSelectorConfig(
@@ -623,9 +623,9 @@ class TionOptionsFlow(OptionsFlowWithReload):
 
         return self.async_show_form(
             step_id="preset_edit",
-            data_schema=vol.Schema(
+            data_schema=probatio.Schema(
                 {
-                    vol.Required(CONF_PRESET_NAME): selector.SelectSelector(
+                    probatio.Required(CONF_PRESET_NAME): selector.SelectSelector(
                         selector.SelectSelectorConfig(
                             options=list(configured),
                             mode=selector.SelectSelectorMode.LIST,
@@ -663,9 +663,9 @@ class TionOptionsFlow(OptionsFlowWithReload):
 
         return self.async_show_form(
             step_id="preset_remove",
-            data_schema=vol.Schema(
+            data_schema=probatio.Schema(
                 {
-                    vol.Required(CONF_PRESET_NAME): selector.SelectSelector(
+                    probatio.Required(CONF_PRESET_NAME): selector.SelectSelector(
                         selector.SelectSelectorConfig(
                             options=list(configured),
                             mode=selector.SelectSelectorMode.LIST,
@@ -740,16 +740,16 @@ class TionOptionsFlow(OptionsFlowWithReload):
                 return breezer.speed_max
         return 6
 
-    def _preset_schema(self) -> vol.Schema:
+    def _preset_schema(self) -> probatio.Schema:
         """Return the config schema for the current preset type."""
         presets = self._breezer_presets(self._breezer_guid)
         preset = presets.get(self._preset_name, {}) if self._preset_name else {}
         max_speed = self._breezer_max_speed(self._breezer_guid)
 
         if self._preset_type == TionPresetType.MANUAL:
-            return vol.Schema(
+            return probatio.Schema(
                 {
-                    vol.Required(
+                    probatio.Required(
                         CONF_PRESET_SPEED,
                         default=preset.get(CONF_PRESET_SPEED, 1),
                     ): selector.NumberSelector(
@@ -763,9 +763,9 @@ class TionOptionsFlow(OptionsFlowWithReload):
                 }
             )
 
-        return vol.Schema(
+        return probatio.Schema(
             {
-                vol.Required(
+                probatio.Required(
                     CONF_PRESET_MIN_SPEED,
                     default=preset.get(CONF_PRESET_MIN_SPEED, DEFAULT_PID_MIN_SPEED),
                 ): selector.NumberSelector(
@@ -776,7 +776,7 @@ class TionOptionsFlow(OptionsFlowWithReload):
                         mode=selector.NumberSelectorMode.SLIDER,
                     )
                 ),
-                vol.Required(
+                probatio.Required(
                     CONF_PRESET_MAX_SPEED,
                     default=preset.get(CONF_PRESET_MAX_SPEED, max_speed),
                 ): selector.NumberSelector(
@@ -790,11 +790,11 @@ class TionOptionsFlow(OptionsFlowWithReload):
             }
         )
 
-    def _breezer_schema(self) -> vol.Schema:
+    def _breezer_schema(self) -> probatio.Schema:
         """Return the schema that selects one of the account's breezers."""
-        return vol.Schema(
+        return probatio.Schema(
             {
-                vol.Required(CONF_BREEZER_GUID): selector.SelectSelector(
+                probatio.Required(CONF_BREEZER_GUID): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=self._breezer_options(),
                         mode=selector.SelectSelectorMode.DROPDOWN,
@@ -823,7 +823,7 @@ class TionOptionsFlow(OptionsFlowWithReload):
         """Return stored PID options for a breezer."""
         return self._options.get(CONF_PID_BREEZERS, {}).get(breezer_guid, {})
 
-    def _pid_schema(self) -> vol.Schema:
+    def _pid_schema(self) -> probatio.Schema:
         """Return breezer PID options schema."""
         pid_options = (
             self._pid_options(self._breezer_guid) if self._breezer_guid else {}
@@ -831,14 +831,14 @@ class TionOptionsFlow(OptionsFlowWithReload):
 
         co2_sensor_entity_id = pid_options.get(CONF_CO2_SENSOR_ENTITY_ID)
         co2_sensor_key = (
-            vol.Optional(CONF_CO2_SENSOR_ENTITY_ID, default=co2_sensor_entity_id)
+            probatio.Optional(CONF_CO2_SENSOR_ENTITY_ID, default=co2_sensor_entity_id)
             if co2_sensor_entity_id
-            else vol.Optional(CONF_CO2_SENSOR_ENTITY_ID)
+            else probatio.Optional(CONF_CO2_SENSOR_ENTITY_ID)
         )
 
-        return vol.Schema(
+        return probatio.Schema(
             {
-                vol.Required(
+                probatio.Required(
                     CONF_PID_ENABLED,
                     default=pid_options.get(
                         CONF_PID_ENABLED, bool(co2_sensor_entity_id)
@@ -850,7 +850,7 @@ class TionOptionsFlow(OptionsFlowWithReload):
                         device_class=SensorDeviceClass.CO2,
                     )
                 ),
-                vol.Required(
+                probatio.Required(
                     CONF_PID_INTERVAL,
                     default=pid_options.get(CONF_PID_INTERVAL, DEFAULT_PID_INTERVAL),
                 ): selector.NumberSelector(
@@ -862,7 +862,7 @@ class TionOptionsFlow(OptionsFlowWithReload):
                         mode=selector.NumberSelectorMode.BOX,
                     )
                 ),
-                vol.Required(
+                probatio.Required(
                     CONF_PID_BASE_OUTPUT,
                     default=pid_options.get(
                         CONF_PID_BASE_OUTPUT, DEFAULT_PID_BASE_OUTPUT
@@ -875,7 +875,7 @@ class TionOptionsFlow(OptionsFlowWithReload):
                         mode=selector.NumberSelectorMode.BOX,
                     )
                 ),
-                vol.Required(
+                probatio.Required(
                     CONF_PID_KP, default=pid_options.get(CONF_PID_KP, DEFAULT_PID_KP)
                 ): selector.NumberSelector(
                     selector.NumberSelectorConfig(
@@ -884,7 +884,7 @@ class TionOptionsFlow(OptionsFlowWithReload):
                         mode=selector.NumberSelectorMode.BOX,
                     )
                 ),
-                vol.Required(
+                probatio.Required(
                     CONF_PID_KI, default=pid_options.get(CONF_PID_KI, DEFAULT_PID_KI)
                 ): selector.NumberSelector(
                     selector.NumberSelectorConfig(
@@ -893,7 +893,7 @@ class TionOptionsFlow(OptionsFlowWithReload):
                         mode=selector.NumberSelectorMode.BOX,
                     )
                 ),
-                vol.Required(
+                probatio.Required(
                     CONF_PID_KD, default=pid_options.get(CONF_PID_KD, DEFAULT_PID_KD)
                 ): selector.NumberSelector(
                     selector.NumberSelectorConfig(

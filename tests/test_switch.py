@@ -14,11 +14,7 @@ from custom_components.tion.api import (
 )
 from custom_components.tion.api.datapoints import DPKind, DPValue
 from custom_components.tion.const import DOMAIN
-from homeassistant.components.switch import (
-    DOMAIN as SWITCH_DOMAIN,
-    SERVICE_TURN_OFF,
-    SERVICE_TURN_ON,
-)
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchService
 from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
@@ -121,35 +117,35 @@ async def test_heater_of_a_silent_breezer(
     [
         pytest.param(
             f"{BREEZER_4S}_backlight",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             DeviceCommand(BREEZER_4S, (DPValue(76, DPKind.INT, 0),)),
             "off",
             id="4s_backlight",
         ),
         pytest.param(
             f"{BREEZER_4S}_sound",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             DeviceCommand(BREEZER_4S, (DPValue(78, DPKind.INT, 1),)),
             "on",
             id="4s_sound",
         ),
         pytest.param(
             f"{BREEZER_4S}_heater",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             DeviceCommand(BREEZER_4S, (DPValue(84, DPKind.INT, 1),)),
             "off",
             id="4s_heater",
         ),
         pytest.param(
             f"{BREEZER_3S}_heater",
-            SERVICE_TURN_ON,
+            SwitchService.TURN_ON,
             DeviceCommand(BREEZER_3S, (DPValue(72, DPKind.BOOL, True),)),
             "on",
             id="3s_heater",
         ),
         pytest.param(
             f"{MAGICAIR}_backlight",
-            SERVICE_TURN_OFF,
+            SwitchService.TURN_OFF,
             DeviceCommand(MAGICAIR, (DPValue(76, DPKind.INT, 0),)),
             "off",
             id="magicair_backlight",
@@ -175,8 +171,8 @@ async def test_device_switch_commands(
 @pytest.mark.usefixtures("init_integration")
 async def test_auto_mode_commands(hass: HomeAssistant, cloud: FakeTionCloud) -> None:
     """The MagicAir switch turns its room's auto mode on and off."""
-    await _switch(hass, f"{MAGICAIR}_auto_mode", SERVICE_TURN_ON)
-    await _switch(hass, f"{MAGICAIR}_auto_mode", SERVICE_TURN_OFF)
+    await _switch(hass, f"{MAGICAIR}_auto_mode", SwitchService.TURN_ON)
+    await _switch(hass, f"{MAGICAIR}_auto_mode", SwitchService.TURN_OFF)
 
     assert cloud.calls == [
         ("auto_control", (BEDROOM_ID, {"enabled": True})),
@@ -236,7 +232,7 @@ async def test_command_errors(
     cloud.command_error = error
 
     with pytest.raises(raised) as exc_info:
-        await _switch(hass, f"{BREEZER_4S}_sound", SERVICE_TURN_ON)
+        await _switch(hass, f"{BREEZER_4S}_sound", SwitchService.TURN_ON)
 
     assert exc_info.value.translation_key == translation_key
 
@@ -249,7 +245,7 @@ async def test_silent_device_is_named(
     cloud.command_error = TionDeviceTimeoutError("silent")
 
     with pytest.raises(HomeAssistantError) as exc_info:
-        await _switch(hass, f"{BREEZER_4S}_sound", SERVICE_TURN_ON)
+        await _switch(hass, f"{BREEZER_4S}_sound", SwitchService.TURN_ON)
 
     assert exc_info.value.translation_placeholders == {"device": "Breezer 4S"}
 
@@ -263,7 +259,7 @@ async def test_command_auth_error_asks_to_sign_in(
     cloud.command_error = TionAuthError("expired")
 
     with pytest.raises(HomeAssistantError) as exc_info:
-        await _switch(hass, f"{BREEZER_4S}_sound", SERVICE_TURN_ON)
+        await _switch(hass, f"{BREEZER_4S}_sound", SwitchService.TURN_ON)
     await hass.async_block_till_done()
 
     assert exc_info.value.translation_key == "auth_failed"

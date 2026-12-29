@@ -10,13 +10,18 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import PERCENTAGE, UnitOfTemperature, UnitOfTime
+from homeassistant.const import (
+    PERCENTAGE,
+    UnitOfDensity,
+    UnitOfRatio,
+    UnitOfTemperature,
+    UnitOfTime,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
 from .api import Breezer, Station
-from .const import UNIT_PPM, UNIT_UG_PER_M3
 from .coordinator import TionConfigEntry, TionCoordinator
 from .entity import TionEntity, device_views
 
@@ -98,7 +103,7 @@ STATION_SENSORS: tuple[TionSensorDescription[Station], ...] = (
         value_fn=lambda station: station.co2,
         device_class=SensorDeviceClass.CO2,
         state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UNIT_PPM,
+        native_unit_of_measurement=UnitOfRatio.PARTS_PER_MILLION,
         suggested_display_precision=0,
     ),
     TionSensorDescription(
@@ -108,7 +113,7 @@ STATION_SENSORS: tuple[TionSensorDescription[Station], ...] = (
         value_fn=lambda station: station.pm25,
         device_class=SensorDeviceClass.PM25,
         state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement=UNIT_UG_PER_M3,
+        native_unit_of_measurement=UnitOfDensity.MICROGRAMS_PER_CUBIC_METER,
         suggested_display_precision=0,
     ),
 )
