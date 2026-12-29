@@ -6,10 +6,15 @@ from typing import Any
 from unittest.mock import patch
 
 from custom_components.tion import session
-from custom_components.tion.api.auth import TionAuth, TionLogin, TionTokens
-from custom_components.tion.api.device_key import TionDeviceKey
-from custom_components.tion.api.nats import TaskFactory
-from custom_components.tion.api.transport import TionTransport, create_ssl_context
+from custom_components.tion.api import (
+    TaskFactory,
+    TionAuth,
+    TionDeviceKey,
+    TionLogin,
+    TionTokens,
+    TionTransport,
+    create_ssl_context,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 

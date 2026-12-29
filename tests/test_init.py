@@ -12,13 +12,13 @@ from pytest_homeassistant.typing import MockHAClientWebSocket, WebSocketGenerato
 from syrupy.assertion import SnapshotAssertion
 
 from custom_components.tion.api import (
+    RENEW_STALE_AFTER,
     TionAccount,
     TionApiError,
     TionAuthError,
     TionConnectionError,
     TionTokens,
 )
-from custom_components.tion.api.auth import RENEW_STALE_AFTER
 from custom_components.tion.api.views import BREEZER_PRODUCTS, STATION_PRODUCTS
 from custom_components.tion.const import (
     CONF_DEVICE_KEY,

@@ -1,7 +1,8 @@
-"""Fake gRPC and NATS for TionCloud, with simulated devices."""
+"""Fake gRPC and NATS for the Tion core, with simulated devices."""
 
 import asyncio
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -48,6 +49,12 @@ TOKENS = TionTokens(
     refresh_expires_at=SERVER_TIME + REFRESH_TTL,
 )
 MISSING_PROFILE = UUID("0199bbbb-0000-7000-8000-000000000002")
+NOW = 1_790_000_000.0
+TOKEN_RESPONSE = token_response(
+    "access-2", NOW + ACCESS_TTL, renew="renew-1", refresh_expires_at=NOW + REFRESH_TTL
+)
+
+ScriptedResponse = bytes | Exception | Callable[[], bytes]
 
 
 def catalog_renaming(profile_id: UUID, new_id: UUID) -> bytes:
@@ -157,6 +164,40 @@ class FakeTransport:
     def methods(self) -> list[str]:
         """Return the called methods in order."""
         return [method for method, _ in self.calls]
+
+
+class ScriptedTransport:
+    """TionTransport stand-in answering from one queue; `now` is the server clock."""
+
+    def __init__(self, *responses: ScriptedResponse) -> None:
+        """Queue the responses returned by successive calls."""
+        self.responses = list(responses)
+        self.calls: list[SimpleNamespace] = []
+        self.now = NOW
+
+    def server_time(self) -> float:
+        """Return the fake server clock."""
+        return self.now
+
+    async def async_call(
+        self, service: str, method: str, payload: bytes, token: str | None = None
+    ) -> bytes:
+        """Record the call and pop the next scripted response."""
+        self.calls.append(
+            SimpleNamespace(
+                service=service,
+                method=method,
+                request=ProtoMessage.parse(payload),
+                token=token,
+            )
+        )
+        await asyncio.sleep(0)
+        response = self.responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        if callable(response):
+            return response()
+        return response
 
 
 def _matches(pattern: str, subject: str) -> bool:

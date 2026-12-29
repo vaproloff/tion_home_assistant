@@ -15,11 +15,11 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import ClientSessionGenerator
 
-from custom_components.tion.api import TionAccount
-from custom_components.tion.api.device_key import TionDeviceKey
-from custom_components.tion.api.exceptions import (
+from custom_components.tion.api import (
+    TionAccount,
     TionApiError,
     TionConnectionError,
+    TionDeviceKey,
     TionLoginError,
     TionLoginReason,
 )

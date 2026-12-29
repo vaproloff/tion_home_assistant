@@ -10,15 +10,15 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.tion.api import (
+    TaskFactory,
     TionAuth,
     TionCloud,
+    TionConnectionError,
     TionDeviceKey,
     TionTokens,
     cloud as cloud_module,
 )
 from custom_components.tion.api.datapoints import DPKind, DPValue
-from custom_components.tion.api.exceptions import TionConnectionError
-from custom_components.tion.api.nats import TaskFactory
 from custom_components.tion.const import CONF_PRESETS, DOMAIN
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
