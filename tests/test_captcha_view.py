@@ -6,6 +6,7 @@ from http import HTTPStatus
 from types import SimpleNamespace
 from typing import Any
 
+from aiohttp import ClientResponse
 from aiohttp.test_utils import TestClient
 from aiohttp.typedefs import Handler
 import pytest
@@ -216,15 +217,25 @@ async def test_bad_post_body_is_rejected(
     assert hass.config_entries.flow.async_get(flow_id)["step_id"] == CAPTCHA_STEP_ID
 
 
+async def _start_held_post(
+    client: TestClient, flow_id: str, login: FakeLogin, token: str
+) -> asyncio.Task[ClientResponse]:
+    """Start a POST of the token; return it once the login holds its request."""
+    post = asyncio.create_task(client.post(captcha_url(flow_id), json={"token": token}))
+    held = asyncio.create_task(login.held.wait())
+    await asyncio.wait({post, held}, return_when=asyncio.FIRST_COMPLETED)
+    held.cancel()
+    await asyncio.wait({held})
+    assert login.held.is_set()
+    return post
+
+
 async def test_flow_gone_during_configure_is_404(
     hass: HomeAssistant, client: TestClient, flow_id: str, logins: list[FakeLogin]
 ) -> None:
     """A flow aborted while the token is being used is a 404."""
     hold = logins[0].hold = asyncio.Event()
-    post = asyncio.create_task(
-        client.post(captcha_url(flow_id), json={"token": "dD0xtoken"})
-    )
-    await logins[0].held.wait()
+    post = await _start_held_post(client, flow_id, logins[0], "dD0xtoken")
 
     hass.config_entries.flow.async_abort(flow_id)
     hold.set()
@@ -237,10 +248,7 @@ async def test_concurrent_post_is_rejected(
 ) -> None:
     """A second POST arriving while the first is configuring gets 404."""
     hold = logins[0].hold = asyncio.Event()
-    first = asyncio.create_task(
-        client.post(captcha_url(flow_id), json={"token": "first"})
-    )
-    await logins[0].held.wait()
+    first = await _start_held_post(client, flow_id, logins[0], "first")
 
     response = await client.post(captcha_url(flow_id), json={"token": "second"})
 
