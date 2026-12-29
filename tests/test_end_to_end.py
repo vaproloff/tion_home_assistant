@@ -273,7 +273,7 @@ async def _poll(hass: HomeAssistant, broker: FakeBroker, power: DPValue) -> None
     """Poll the breezer, which answers that it is on or off."""
     broker.state[BREEZER] = (power, AT_SPEED_6)
     (entry,) = hass.config_entries.async_entries(DOMAIN)
-    await entry.runtime_data.async_refresh()
+    await entry.runtime_data.coordinator.async_refresh()
 
 
 async def _pid_interval_passes(hass: HomeAssistant) -> None:

@@ -132,7 +132,7 @@ async def test_failed_refresh_keeps_pushed_state(
     """With the live channel up, a failed refresh changes nothing."""
     cloud.refresh_error = TionConnectionError("down")
 
-    await init_integration.runtime_data.async_refresh()
+    await init_integration.runtime_data.coordinator.async_refresh()
     await hass.async_block_till_done()
 
     assert entity_state(hass, Platform.SENSOR, BREEZER_4S_INFLOW) == "-5.2"

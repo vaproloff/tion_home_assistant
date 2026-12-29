@@ -85,7 +85,7 @@ async def test_setup_and_unload(
 ) -> None:
     """The entry shares the cloud's snapshot and stops the cloud on unload."""
     assert init_integration.state is ConfigEntryState.LOADED
-    coordinator = init_integration.runtime_data
+    coordinator = init_integration.runtime_data.coordinator
     assert isinstance(coordinator, TionCoordinator)
     assert coordinator.data is cloud.account
 
@@ -292,7 +292,7 @@ async def test_renewed_tokens_are_saved_without_reload(
     init_integration: MockConfigEntry, auth: FakeAuth
 ) -> None:
     """New tokens land in the entry data; the entry keeps running."""
-    coordinator = init_integration.runtime_data
+    coordinator = init_integration.runtime_data.coordinator
     tokens = TionTokens(
         access_token="new-access",
         renew_session_token="new-renew",
@@ -304,7 +304,7 @@ async def test_renewed_tokens_are_saved_without_reload(
 
     assert init_integration.data == {**ENTRY_DATA, **tokens.as_dict()}
     assert init_integration.state is ConfigEntryState.LOADED
-    assert init_integration.runtime_data is coordinator
+    assert init_integration.runtime_data.coordinator is coordinator
 
 
 async def test_background_auth_error_asks_to_sign_in(

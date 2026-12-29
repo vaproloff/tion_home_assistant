@@ -137,16 +137,19 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Add auto mode settings to stations in a room, PID settings to breezers."""
-    coordinator = entry.runtime_data
+    coordinator = entry.runtime_data.coordinator
+    pid = entry.runtime_data.pid
     entities: list[NumberEntity] = []
     for device_view in device_views(coordinator):
         if isinstance(device_view, Breezer):
-            if coordinator.pid.is_configured(device_view.id):
+            if pid.is_configured(device_view.id):
                 entities.extend(
-                    TionPidSpeedLimitNumber(coordinator, device_view, description)
+                    TionPidSpeedLimitNumber(coordinator, pid, device_view, description)
                     for description in PID_SPEED_LIMITS
                 )
-                entities.append(TionPidNumber(coordinator, device_view, PID_TARGET_CO2))
+                entities.append(
+                    TionPidNumber(coordinator, pid, device_view, PID_TARGET_CO2)
+                )
         elif device_view.device.room_id is not None:
             entities.extend(
                 TionAutoSpeedLimitNumber(coordinator, device_view, description)
@@ -215,11 +218,13 @@ class TionPidNumber(TionEntity[Breezer], NumberEntity):
     def __init__(
         self,
         coordinator: TionCoordinator,
+        pid: TionPidManager,
         breezer: Breezer,
         description: TionPidNumberDescription,
     ) -> None:
         """Create the setting for one breezer."""
         super().__init__(coordinator, breezer, description.key)
+        self._pid = pid
         self.entity_description = description
 
     @property
@@ -230,15 +235,11 @@ class TionPidNumber(TionEntity[Breezer], NumberEntity):
     @property
     def native_value(self) -> float:
         """Return the setting."""
-        return self.entity_description.value_fn(
-            self.coordinator.pid, self.device_view.id
-        )
+        return self.entity_description.value_fn(self._pid, self.device_view.id)
 
     async def async_set_native_value(self, value: float) -> None:
         """Save the setting; a running PID applies it at once."""
-        self.entity_description.set_fn(
-            self.coordinator.pid, self.device_view.id, int(value)
-        )
+        self.entity_description.set_fn(self._pid, self.device_view.id, int(value))
         self.async_write_ha_state()
 
 

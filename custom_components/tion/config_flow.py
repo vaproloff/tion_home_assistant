@@ -731,7 +731,7 @@ class TionOptionsFlow(OptionsFlowWithReload):
         """Return the account of the config entry, an empty one until it is loaded."""
         if self.config_entry.state is not ConfigEntryState.LOADED:
             return TionAccount()
-        return self.config_entry.runtime_data.data
+        return self.config_entry.runtime_data.coordinator.data
 
     def _breezers(self) -> list[Breezer]:
         """Return the breezers of the loaded config entry."""

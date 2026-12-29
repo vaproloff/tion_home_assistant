@@ -1,5 +1,6 @@
 """The Tion account snapshot, pushed by TionCloud and re-read periodically."""
 
+from dataclasses import dataclass
 from datetime import datetime
 import logging
 from typing import TYPE_CHECKING
@@ -31,7 +32,16 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
-type TionConfigEntry = ConfigEntry[TionCoordinator]
+
+@dataclass(slots=True)
+class TionRuntimeData:
+    """What the platforms of one entry share."""
+
+    coordinator: TionCoordinator
+    pid: TionPidManager
+
+
+type TionConfigEntry = ConfigEntry[TionRuntimeData]
 
 
 @callback
@@ -66,8 +76,6 @@ class TionCoordinator(DataUpdateCoordinator[TionAccount]):
     """Shares the account snapshot of one Tion cloud with the entities."""
 
     config_entry: TionConfigEntry
-    # Set by async_setup_entry right after the coordinator.
-    pid: TionPidManager
 
     def __init__(
         self, hass: HomeAssistant, config_entry: TionConfigEntry, cloud: TionCloud

@@ -15,7 +15,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Add a filter reset button to each breezer that can reset its filter."""
-    coordinator = entry.runtime_data
+    coordinator = entry.runtime_data.coordinator
     async_add_entities(
         TionResetFilterButton(coordinator, device_view)
         for device_view in device_views(coordinator)

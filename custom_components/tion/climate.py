@@ -52,9 +52,10 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Add a climate entity for each breezer."""
-    coordinator = entry.runtime_data
+    coordinator = entry.runtime_data.coordinator
+    pid = entry.runtime_data.pid
     async_add_entities(
-        TionClimate(coordinator, device_view)
+        TionClimate(coordinator, pid, device_view)
         for device_view in device_views(coordinator)
         if isinstance(device_view, Breezer)
     )
@@ -103,24 +104,23 @@ class TionClimate(TionEntity[Breezer], ClimateEntity, RestoreEntity):
     _attr_precision = PRECISION_WHOLE
     _attr_target_temperature_step = 1
 
-    def __init__(self, coordinator: TionCoordinator, breezer: Breezer) -> None:
+    def __init__(
+        self, coordinator: TionCoordinator, pid: TionPidManager, breezer: Breezer
+    ) -> None:
         """Create the climate entity of one breezer."""
         super().__init__(coordinator, breezer, None)
+        self._pid = pid
         presets = coordinator.config_entry.options.get(CONF_PRESETS, {})
         self._presets = TionPresetController(
             visible_presets(
                 presets.get(breezer.id, {}),
-                pid_configured=coordinator.pid.is_configured(breezer.id),
+                pid_configured=pid.is_configured(breezer.id),
             )
         )
         # Auto or local PID that waits for the breezer to be turned on here.
         self._held: str | None = None
         # Held while the regime changes: one change at a time.
         self._regime_lock = asyncio.Lock()
-
-    @property
-    def _pid(self) -> TionPidManager:
-        return self.coordinator.pid
 
     async def async_added_to_hass(self) -> None:
         """Follow the breezer's PID and restore the regime and preset."""

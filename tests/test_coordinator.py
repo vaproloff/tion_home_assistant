@@ -29,7 +29,7 @@ from .fake_cloud import BREEZER_4S, FakeTionCloud, replace_device  # noqa: TID25
 @pytest.fixture
 def coordinator(init_integration: MockConfigEntry) -> TionCoordinator:
     """The coordinator of the loaded entry."""
-    return init_integration.runtime_data
+    return init_integration.runtime_data.coordinator
 
 
 @pytest.fixture

@@ -47,6 +47,7 @@ from .const import (
 from .coordinator import (
     TionConfigEntry,
     TionCoordinator,
+    TionRuntimeData,
     async_abort_reauth_flows,
     async_forget_failed_starts,
     async_open_reauth,
@@ -117,11 +118,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: TionConfigEntry) -> bool
     account = cloud.account
     _migrate_options(hass, entry, account, _migrate_old_ids(hass, entry, account))
     _update_migration_issue(hass, entry, account)
-    coordinator = entry.runtime_data = TionCoordinator(hass, entry, cloud)
-    coordinator.pid = TionPidManager(hass, entry, coordinator)
-    entry.async_on_unload(coordinator.pid.async_stop)
+    coordinator = TionCoordinator(hass, entry, cloud)
+    pid = TionPidManager(hass, entry, coordinator)
+    entry.runtime_data = TionRuntimeData(coordinator, pid)
+    entry.async_on_unload(pid.async_stop)
     _register_devices(hass, entry, account)
-    _remove_stale_pid_numbers(hass, entry, coordinator.pid)
+    _remove_stale_pid_numbers(hass, entry, pid)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
@@ -154,7 +156,7 @@ async def async_remove_config_entry_device(
     """Allow removing a device the account no longer has."""
     if entry.state is not ConfigEntryState.LOADED:
         return False
-    account = entry.runtime_data.data
+    account = entry.runtime_data.coordinator.data
     return not any(
         domain == DOMAIN and account.device(device_id) is not None
         for domain, device_id in device_entry.identifiers
@@ -167,7 +169,7 @@ def _remove_stale_pid_numbers(
     """Remove the PID numbers of breezers that no longer have local PID set up."""
     stale = {
         f"{device.id}_{key}"
-        for device in entry.runtime_data.data.devices()
+        for device in entry.runtime_data.coordinator.data.devices()
         if isinstance(view(device), Breezer) and not pid.is_configured(device.id)
         for key in PID_NUMBER_KEYS
     }
