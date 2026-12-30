@@ -22,6 +22,7 @@ from custom_components.tion.api import (
 from custom_components.tion.api.datapoints import DPKind
 from custom_components.tion.const import (
     CONF_CO2_SENSOR_ENTITY_ID,
+    CONF_PID_BREEZERS,
     CONF_PID_ENABLED,
     CONF_PID_KI,
 )
@@ -945,14 +946,15 @@ async def test_failed_change_keeps_pid(
 
 
 @pytest.mark.parametrize(
-    ("pick", "change", "error", "outcome"),
+    ("pick", "change", "error", "outcome", "fan_mode"),
     [
-        pytest.param("eco", "off", None, does_not_raise(), id="eco_off"),
+        pytest.param("eco", "off", None, does_not_raise(), "2", id="eco_off"),
         pytest.param(
             "pid",
             "4",
             TionConnectionError("down"),
             pytest.raises(HomeAssistantError),
+            "6",
             id="pid_speed_fails",
         ),
         pytest.param(
@@ -960,8 +962,10 @@ async def test_failed_change_keeps_pid(
             "4",
             TionConnectionError("down"),
             pytest.raises(HomeAssistantError),
+            "2",
             id="eco_speed_fails",
         ),
+        pytest.param("pid", "sleep", None, does_not_raise(), "1", id="pid_sleep"),
     ],
 )
 @pytest.mark.parametrize("options", [pytest.param(PID_PRESETS, id="presets")])
@@ -973,8 +977,12 @@ async def test_room_auto_turned_on_in_the_app_during_a_change(
     change: str,
     error: TionConnectionError | None,
     outcome: AbstractContextManager[object],
+    fan_mode: str,
 ) -> None:
-    """The room's auto mode has the breezer once the change ends."""
+    """The room's auto mode has the breezer once the change ends; nothing waits.
+
+    A guard. In pid_sleep the change picks the preset after the auto mode came on.
+    """
     hass.states.async_set(PID_SENSOR, "1200")
     await take_steps(hass, pick)
     cloud.hold = asyncio.Event()
@@ -989,6 +997,12 @@ async def test_room_auto_turned_on_in_the_app_during_a_change(
 
     assert (pid_state(hass), current_preset(hass)) == (
         ("auto", False, "inactive"),
+        "none",
+    )
+
+    push_room_auto(cloud, enabled=False)
+    assert (pid_state(hass), current_preset(hass)) == (
+        (fan_mode, False, "inactive"),
         "none",
     )
 
@@ -1018,6 +1032,132 @@ async def test_room_auto_stops_running_pid_during_a_change(
     cloud.hold.set()
     await heat
     assert pid_state(hass) == ("auto", False, "inactive")
+
+
+@pytest.mark.parametrize(
+    ("step", "fan_mode"),
+    [
+        pytest.param("pid", "3", id="held_pid"),
+        pytest.param("sleep", "1", id="manual_preset"),
+    ],
+)
+@pytest.mark.parametrize("options", [pytest.param(PID_PRESETS, id="presets")])
+@pytest.mark.usefixtures("init_integration")
+async def test_room_auto_that_came_and_went_during_a_change_ends_the_wait(
+    hass: HomeAssistant, cloud: FakeTionCloud, step: str, fan_mode: str
+) -> None:
+    """The room's auto mode takes the breezer at once, even during a change."""
+    await take_steps(hass, "off", step)
+    cloud.calls.clear()
+    cloud.hold = asyncio.Event()
+    pressed = asyncio.create_task(take_steps(hass, "off"))
+    await asyncio.sleep(0)
+    assert cloud.calls == [OFF]
+
+    push_room_auto(cloud, enabled=True)
+    push_room_auto(cloud, enabled=False)
+    cloud.hold.set()
+    await pressed
+
+    assert (pid_state(hass), current_preset(hass)) == (
+        (fan_mode, False, "inactive"),
+        "none",
+    )
+
+
+@pytest.mark.parametrize(
+    "account", [pytest.param(powered_off(default_account()), id="off")]
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_turning_on_waiting_auto_after_the_app_turned_it_on(
+    hass: HomeAssistant, cloud: FakeTionCloud
+) -> None:
+    """The auto mode the app turned on while "on" was on its way is not set again."""
+    await take_steps(hass, "auto")
+    cloud.hold = asyncio.Event()
+    pressed = asyncio.create_task(take_steps(hass, "on"))
+    await asyncio.sleep(0)
+    assert cloud.calls == [ON]
+
+    push_room_auto(cloud, enabled=True)
+    cloud.hold.set()
+    await pressed
+
+    assert (cloud.calls, shown_climate(hass)[2]) == ([ON], "auto")
+
+
+@pytest.mark.parametrize(
+    ("account", "options"),
+    [
+        pytest.param(
+            replace_device(default_account(), BREEZER_3S, room_id=BEDROOM_ID),
+            {
+                CONF_PID_BREEZERS: {
+                    **pid_options()[CONF_PID_BREEZERS],
+                    **pid_options(BREEZER_3S)[CONF_PID_BREEZERS],
+                }
+            },
+            id="two_with_pid",
+        )
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_room_auto_takes_every_breezer_of_the_room(
+    hass: HomeAssistant, cloud: FakeTionCloud
+) -> None:
+    """The room's auto mode stops PID of every breezer of the room; a guard."""
+
+    def regimes() -> list[tuple[str, bool]]:
+        climates = [
+            climate_attributes(hass, breezer) for breezer in (BREEZER_4S, BREEZER_3S)
+        ]
+        return [
+            (attributes[ClimateEntityStateAttribute.FAN_MODE], attributes["pid_active"])
+            for attributes in climates
+        ]
+
+    hass.states.async_set(PID_SENSOR, "1200")
+    await call_climate(hass, ClimateService.TURN_ON, BREEZER_3S)
+    await set_fan_mode(hass, "local_pid")
+    await call_climate(
+        hass,
+        ClimateService.SET_FAN_MODE,
+        BREEZER_3S,
+        **{ClimateServiceArgument.FAN_MODE: "local_pid"},
+    )
+    assert regimes() == [("local_pid", True), ("local_pid", True)]
+
+    push_room_auto(cloud, enabled=True)
+    await hass.async_block_till_done()
+
+    assert regimes() == [("auto", False), ("auto", False)]
+
+
+@pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])
+@pytest.mark.usefixtures("init_integration")
+async def test_failed_change_after_room_auto_came_and_went_restores_pid(
+    hass: HomeAssistant, cloud: FakeTionCloud
+) -> None:
+    """PID that ran before the failed change runs again.
+
+    No trace of the auto mode that came and went is left; a guard of the known
+    limit, spec §6.2.
+    """
+    hass.states.async_set(PID_SENSOR, "1200")
+    await take_steps(hass, "pid")
+    cloud.hold = asyncio.Event()
+    cloud.command_error = TionConnectionError("down")
+    pressed = asyncio.create_task(take_steps(hass, "4"))
+    await asyncio.sleep(0)
+
+    push_room_auto(cloud, enabled=True)
+    push_room_auto(cloud, enabled=False)
+    cloud.hold.set()
+    with pytest.raises(HomeAssistantError):
+        await pressed
+    await hass.async_block_till_done()
+
+    assert pid_state(hass) == RUNNING
 
 
 @pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])
