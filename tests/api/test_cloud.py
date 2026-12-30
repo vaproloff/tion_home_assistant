@@ -174,6 +174,10 @@ BROKEN_POLLS = [
     pytest.param(_fail_publish, id="publish_failed"),
 ]
 
+UNKNOWN_PROFILE_STRUCTURE = structure_response(
+    location(SID, devices=(device("NEW0000001", UUID(int=77)),))
+)
+
 
 @pytest.fixture
 def harness(
@@ -571,10 +575,7 @@ async def test_refresh_errors_propagate(harness: Harness) -> None:
 
 async def test_unknown_profile_reloads_catalog(harness: Harness) -> None:
     """A device with an unknown profile triggers one catalog reload."""
-    unknown = structure_response(
-        location(SID, devices=(device("NEW0000001", UUID(int=77)),))
-    )
-    harness.transport.answers["GetFullStructureLocations"] = [unknown]
+    harness.transport.answers["GetFullStructureLocations"] = [UNKNOWN_PROFILE_STRUCTURE]
 
     await harness.cloud.async_start()
 
@@ -592,9 +593,7 @@ async def test_unknown_profile_reloads_catalog(harness: Harness) -> None:
 async def test_unknown_profile_reloads_catalog_only_once(harness: Harness) -> None:
     """A profile the reloaded catalog lacks does not reload it again."""
     await harness.cloud.async_start()
-    harness.transport.answers["GetFullStructureLocations"] = [
-        structure_response(location(SID, devices=(device("NEW0000001", UUID(int=77)),)))
-    ]
+    harness.transport.answers["GetFullStructureLocations"] = [UNKNOWN_PROFILE_STRUCTURE]
     harness.transport.calls.clear()
 
     await harness.cloud.async_refresh()
@@ -947,11 +946,6 @@ async def test_refresh_with_a_remembered_refusal(harness: Harness) -> None:
     assert harness.cloud.auth_error is refused.value
 
 
-UNKNOWN_PROFILE_STRUCTURE = structure_response(
-    location(SID, devices=(device("NEW0000001", UUID(int=77)),))
-)
-
-
 async def test_one_renewal_per_operation(harness: Harness) -> None:
     """A catalog reload inside a renewed structure read keeps the operation's token.
 
@@ -998,6 +992,57 @@ async def test_refusal_of_the_only_renewal_in_a_nested_reload(
 
     assert harness.transport.methods().count("RenewAccess") == 1
     assert harness.cloud.auth_error is refused.value
+
+
+async def test_nested_refusal_on_connect_logs_in_with_the_renewed_token(
+    harness: Harness,
+) -> None:
+    """A rejected catalog reload while connecting retries the whole login.
+
+    The live channel gets the renewed token and the wstoken read with it.
+    """
+    harness.transport.answers["GetFullStructureLocations"] = [UNKNOWN_PROFILE_STRUCTURE]
+    harness.transport.answers["GetDeviceProfiles"] = [
+        PROFILES,
+        TionAuthError("401"),
+        PROFILES,
+    ]
+
+    await harness.cloud.async_start()
+
+    assert harness.transport.calls == [
+        ("GetDeviceProfiles", "access-1"),
+        ("GetFullStructureLocations", "access-1"),
+        ("GetDeviceProfiles", "access-1"),
+        ("RenewAccess", "access-1"),
+        ("GetFullStructureLocations", "access-2"),
+        ("GetDeviceProfiles", "access-2"),
+        ("GetFullStructureLocations", "access-2"),
+    ]
+    assert len(harness.broker.connections) == 1
+    assert harness.broker.last.kwargs["auth_token"] == "access-2:ws-token"
+
+
+async def test_nested_refusal_of_the_fresh_token_on_connect(
+    harness: Harness,
+) -> None:
+    """A catalog reload that rejects the renewed token fails the login, not the session."""
+    harness.transport.answers["GetFullStructureLocations"] = [UNKNOWN_PROFILE_STRUCTURE]
+    harness.transport.answers["GetDeviceProfiles"] = [PROFILES, TionAuthError("401")]
+
+    with pytest.raises(TionConnectionError, match="Live channel: fresh token rejected"):
+        await harness.cloud.async_start()
+
+    assert harness.transport.calls == [
+        ("GetDeviceProfiles", "access-1"),
+        ("GetFullStructureLocations", "access-1"),
+        ("GetDeviceProfiles", "access-1"),
+        ("RenewAccess", "access-1"),
+        ("GetFullStructureLocations", "access-2"),
+        ("GetDeviceProfiles", "access-2"),
+    ]
+    assert harness.broker.connections == []
+    assert harness.cloud.auth_error is None
 
 
 async def test_start_failure_after_connect_stops_everything(
