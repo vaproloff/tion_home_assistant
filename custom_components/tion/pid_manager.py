@@ -130,8 +130,7 @@ class TionPidManager:
 
     def status(self, breezer_id: str) -> PidStatus:
         """Return what the breezer's local PID is doing."""
-        pid = self._pids.get(breezer_id)
-        return pid.status if pid is not None else PidStatus.INACTIVE
+        return self._pids[breezer_id].status
 
     @callback
     def start(self, breezer_id: str) -> None:
@@ -177,13 +176,6 @@ class TionPidManager:
             ),
         )
 
-    def effective_limits(self, breezer_id: str) -> tuple[int, int]:
-        """Return the limits PID keeps to: the active preset's, else its own."""
-        pid = self._pids.get(breezer_id)
-        if pid is not None and pid.preset_limits is not None:
-            return pid.preset_limits
-        return self.limits(breezer_id)
-
     def set_limits(
         self,
         breezer_id: str,
@@ -209,8 +201,7 @@ class TionPidManager:
     def set_target(self, breezer_id: str, value: int) -> None:
         """Save a new CO2 target, restart the integral and step with it."""
         self._save(breezer_id, {CONF_PID_TARGET_CO2: value})
-        if (pid := self._pids.get(breezer_id)) is not None:
-            pid.controller.reset()
+        self._pids[breezer_id].controller.reset()
         self._step_if_active(breezer_id)
 
     def set_preset_limits(
@@ -278,13 +269,19 @@ class TionPidManager:
             return PidStatus.PAUSED_SENSOR_UNAVAILABLE
         return _StepData(breezer, co2)
 
+    def _effective_limits(self, breezer_id: str, pid: _BreezerPid) -> tuple[int, int]:
+        """Return the limits PID keeps to: the active preset's, else its own."""
+        if pid.preset_limits is not None:
+            return pid.preset_limits
+        return self.limits(breezer_id)
+
     async def _async_regulate(self, breezer_id: str, pid: _BreezerPid) -> PidStatus:
         data = self._step_data(breezer_id, pid)
         if isinstance(data, PidStatus):
             return data
         breezer, co2 = data
         target = self.target(breezer_id)
-        speed_min, speed_max = self.effective_limits(breezer_id)
+        speed_min, speed_max = self._effective_limits(breezer_id, pid)
         output = pid.controller.calculate(
             source_co2=co2,
             target_co2=target,
