@@ -117,6 +117,7 @@ async def test_refresh_cloud_error_carries_no_cloud_text(
         for name, level, message in caplog.record_tuples
         if name == "custom_components.tion.coordinator" and level == logging.ERROR
     )
+    assert "raw text" not in line
     # Home Assistant drops the final period of a translated message.
     assert line.endswith("The Tion cloud returned an error")
 

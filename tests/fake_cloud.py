@@ -16,7 +16,7 @@ from custom_components.tion.api import (
     TionAccount,
     TionAuthError,
     TionDeviceNotFoundError,
-    TionNoAutoModeError,
+    TionRoomAutoUnavailableError,
     TionSpeedLimitsError,
     TionTokens,
 )
@@ -285,7 +285,9 @@ class FakeTionCloud:
     it waits until the event is set; then it fails with the error its method had
     when called, or takes effect. As in the cloud, a command for a device that is
     not in the account fails at once, unrecorded, and a change of the auto mode is
-    checked against the room when it takes effect.
+    checked against the room after the hold, before that error. Unlike the cloud,
+    it does not create a room's missing auto mode from all four fields: no entity
+    sends them.
     """
 
     def __init__(self, account: TionAccount | None = None) -> None:
@@ -359,14 +361,16 @@ class FakeTionCloud:
         self.calls.append(("auto_control", (room_id, changes)))
         error = self.auto_control_error
         await self._wait_for_hold()
-        if error is not None:
-            raise error
         room = self.account.room(room_id)
         if room is None or room.configured_auto is None:
-            raise TionNoAutoModeError("Room is not in the account or has no auto mode")
+            raise TionRoomAutoUnavailableError(
+                "Room is not in the account or has no auto mode"
+            )
         auto = replace(room.configured_auto, **changes)
         if auto.speed_min > auto.speed_max:
             raise TionSpeedLimitsError("speed_min must not exceed speed_max")
+        if error is not None:
+            raise error
         self.push(set_room_auto(self.account, room_id, auto))
 
     async def _wait_for_hold(self) -> None:

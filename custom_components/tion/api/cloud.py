@@ -38,7 +38,7 @@ from .exceptions import (
     TionDeviceNotFoundError,
     TionDeviceTimeoutError,
     TionError,
-    TionNoAutoModeError,
+    TionRoomAutoUnavailableError,
     TionSpeedLimitsError,
 )
 from .model import AutoControl, AutoControlAlgorithm, Device, Location, TionAccount
@@ -290,7 +290,7 @@ class TionCloud:
         async with self._room_locks.setdefault(room_id, asyncio.Lock()):
             location = self._account.location_of_room(room_id)
             if location is None or (room := self._account.room(room_id)) is None:
-                raise TionNoAutoModeError("Room is not in the account")
+                raise TionRoomAutoUnavailableError("Room is not in the account")
             if (current := room.configured_auto) is not None:
                 if current.algorithm not in AutoControlAlgorithm:
                     current = replace(current, algorithm=AutoControlAlgorithm.AVERAGE)
@@ -298,7 +298,9 @@ class TionCloud:
             elif len(changes) == 4:
                 auto = AutoControl(**changes)
             else:
-                raise TionNoAutoModeError("Room has no auto mode; pass every field")
+                raise TionRoomAutoUnavailableError(
+                    "Room has no auto mode; pass every field"
+                )
             if auto.speed_min > auto.speed_max:
                 raise TionSpeedLimitsError("speed_min must not exceed speed_max")
             check_set_auto_control(

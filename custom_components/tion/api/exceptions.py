@@ -1,4 +1,9 @@
-"""Tion integration errors."""
+"""Tion integration errors.
+
+A `TionError` is a failure of the cloud or the sign-in. A request the account cannot
+take raises a `ValueError`, as the views and the cloud promise; the `ValueError`
+subclasses here say why, so they are no `TionError`s.
+"""
 
 from enum import StrEnum
 
@@ -65,7 +70,7 @@ class TionDeviceNotFoundError(ValueError):
     """The device is not in the account."""
 
 
-class TionNoAutoModeError(ValueError):
+class TionRoomAutoUnavailableError(ValueError):
     """The room is not in the account or has no auto mode to change."""
 
 

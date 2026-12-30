@@ -27,7 +27,7 @@ from custom_components.tion.api.exceptions import (
     TionConnectionError,
     TionDeviceNotFoundError,
     TionDeviceTimeoutError,
-    TionNoAutoModeError,
+    TionRoomAutoUnavailableError,
     TionSpeedLimitsError,
 )
 from custom_components.tion.api.model import AutoControl, Device
@@ -1586,7 +1586,7 @@ async def test_set_auto_control_on_room_without_auto(
     ]
     await harness.cloud.async_start()
 
-    with pytest.raises(TionNoAutoModeError) as exc_info:
+    with pytest.raises(TionRoomAutoUnavailableError) as exc_info:
         await harness.cloud.async_set_auto_control(ROOM_ID, enabled=True)
     assert str(ROOM_ID) not in str(exc_info.value)
     await harness.cloud.async_set_auto_control(
@@ -1644,7 +1644,10 @@ async def test_set_auto_control_algorithm(
             ROOM_ID, {"speed_min": 6}, TionSpeedLimitsError, id="min_above_max"
         ),
         pytest.param(
-            UUID(int=404), {"enabled": True}, TionNoAutoModeError, id="unknown_room"
+            UUID(int=404),
+            {"enabled": True},
+            TionRoomAutoUnavailableError,
+            id="unknown_room",
         ),
     ],
 )

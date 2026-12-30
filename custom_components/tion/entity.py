@@ -19,7 +19,7 @@ from .api import (
     TionConnectionError,
     TionDeviceNotFoundError,
     TionDeviceTimeoutError,
-    TionNoAutoModeError,
+    TionRoomAutoUnavailableError,
     TionSpeedLimitsError,
     TionSpeedOutOfRangeError,
     view,
@@ -126,7 +126,7 @@ class TionEntity[ViewT: Breezer | Station](CoordinatorEntity[TionCoordinator]):
             ) from err
         except TionDeviceNotFoundError as err:
             raise self._device_error("device_not_found") from err
-        except TionNoAutoModeError as err:
+        except TionRoomAutoUnavailableError as err:
             raise self._device_error("no_room_auto") from err
         except TionSpeedOutOfRangeError as err:
             raise self._device_error("speed_out_of_range") from err

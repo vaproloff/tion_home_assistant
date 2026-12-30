@@ -14,7 +14,7 @@ from .exceptions import (
     TionError,
     TionLoginError,
     TionLoginReason,
-    TionNoAutoModeError,
+    TionRoomAutoUnavailableError,
     TionSpeedLimitsError,
     TionSpeedOutOfRangeError,
 )
@@ -49,7 +49,7 @@ __all__ = [
     "TionLogin",
     "TionLoginError",
     "TionLoginReason",
-    "TionNoAutoModeError",
+    "TionRoomAutoUnavailableError",
     "TionSpeedLimitsError",
     "TionSpeedOutOfRangeError",
     "TionTokens",
