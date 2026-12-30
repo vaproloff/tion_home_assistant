@@ -229,7 +229,8 @@ class TionCloud:
             self._connection = None
             await connection.async_close()
         self._set_connected(False)
-        await asyncio.gather(*tasks, return_exceptions=True)
+        if tasks:
+            await asyncio.wait(tasks)
 
     async def async_command(self, command: DeviceCommand) -> None:
         """Send datapoint values to a device and wait for its answer."""

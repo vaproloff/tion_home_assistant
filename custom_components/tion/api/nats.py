@@ -239,7 +239,8 @@ class NatsConnection:
             pong.cancel()
         self._pongs.clear()
         await self._ws.close()
-        await asyncio.gather(*self._tasks, return_exceptions=True)
+        if self._tasks:
+            await asyncio.wait(self._tasks)
 
     def _feed(self, data: bytes) -> None:
         self._buffer += data
