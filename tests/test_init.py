@@ -142,9 +142,10 @@ async def test_unusable_entry_asks_to_sign_in(
     entry = MockConfigEntry(domain=DOMAIN, title=EMAIL, data=data)
     entry.add_to_hass(hass)
 
-    await setup_entry(hass, entry, cloud, auth)
+    await setup_entry(
+        hass, entry, cloud, auth, expected_state=ConfigEntryState.SETUP_ERROR
+    )
 
-    assert entry.state is ConfigEntryState.SETUP_ERROR
     assert reauth_started(hass)
 
 
@@ -177,9 +178,8 @@ async def test_start_errors(
     """A rejected sign-in asks to sign in again; other errors retry later."""
     cloud.start_error = error
 
-    await setup_entry(hass, config_entry, cloud, auth)
+    await setup_entry(hass, config_entry, cloud, auth, expected_state=state)
 
-    assert config_entry.state is state
     assert reauth_started(hass) is reauth
     assert auth.listeners == []
 
@@ -193,9 +193,10 @@ async def test_setup_cloud_error_carries_no_cloud_text(
     """The reason of a setup retry leaves out the cloud's own words."""
     cloud.start_error = TionApiError("raw text")
 
-    await setup_entry(hass, config_entry, cloud, auth)
+    await setup_entry(
+        hass, config_entry, cloud, auth, expected_state=ConfigEntryState.SETUP_RETRY
+    )
 
-    assert config_entry.state is ConfigEntryState.SETUP_RETRY
     assert config_entry.error_reason_translation_key == "cloud_error"
     assert config_entry.error_reason_translation_placeholders is None
     # Home Assistant drops the final period of a translated message.
@@ -481,8 +482,7 @@ async def test_device_is_kept_while_entry_is_not_loaded(
 ) -> None:
     """Without a running entry the account is unknown, so nothing is removable."""
     cloud.start_error = error
-    await setup_entry(hass, config_entry, cloud, auth)
-    assert config_entry.state is state
+    await setup_entry(hass, config_entry, cloud, auth, expected_state=state)
     device = device_registry.async_get_or_create(
         config_entry_id=config_entry.entry_id, identifiers=identifiers
     )

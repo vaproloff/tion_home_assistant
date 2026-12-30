@@ -24,7 +24,7 @@ from custom_components.tion.const import (
     CONF_PID_KP,
     DOMAIN,
 )
-from homeassistant.config_entries import SOURCE_REAUTH
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import CONF_EMAIL, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -142,11 +142,14 @@ async def setup_entry(
     entry: MockConfigEntry,
     cloud: FakeTionCloud,
     auth: FakeAuth,
+    *,
+    expected_state: ConfigEntryState = ConfigEntryState.LOADED,
 ) -> None:
-    """Set up the config entry on the fake cloud."""
+    """Set up the config entry on the fake cloud and check the state it ends in."""
     with patch_cloud(cloud, auth):
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
+    assert entry.state is expected_state, entry.state
 
 
 def entity_id(hass: HomeAssistant, platform: Platform, unique_id: str) -> str:
