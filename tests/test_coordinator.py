@@ -295,6 +295,48 @@ async def test_reconnect_within_grace(
     assert coordinator.channel_up
 
 
+def _channel_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [
+        message
+        for name, level, message in caplog.record_tuples
+        if name == "custom_components.tion.coordinator" and level == logging.INFO
+    ]
+
+
+@pytest.mark.usefixtures("coordinator")
+async def test_live_channel_outage_is_logged_once(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    cloud: FakeTionCloud,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An outage past the grace writes one line, its end another; a short one none."""
+    caplog.set_level(logging.INFO, logger="custom_components.tion.coordinator")
+    down = replace(cloud.account, connected=False)
+    up = replace(cloud.account, connected=True)
+    down_line = (
+        "The Tion live channel has been down for 60 seconds; devices are unavailable"
+    )
+
+    cloud.push(down)
+    await _tick(hass, freezer, 59)
+    cloud.push(up)
+    await _tick(hass, freezer, 60)
+    assert _channel_lines(caplog) == []
+
+    cloud.push(down)
+    await _tick(hass, freezer, 30)
+    cloud.push(down)
+    await _tick(hass, freezer, 31)
+    cloud.push(down)
+    await _tick(hass, freezer, 60)
+    assert _channel_lines(caplog) == [down_line]
+
+    cloud.push(up)
+    cloud.push(up)
+    assert _channel_lines(caplog) == [down_line, "The Tion live channel is back"]
+
+
 async def test_unload_cancels_grace(
     hass: HomeAssistant, init_integration: MockConfigEntry, cloud: FakeTionCloud
 ) -> None:

@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractContextManager, nullcontext as does_not_raise
 from datetime import timedelta
+import logging
 from typing import Any
 
 from freezegun.api import FrozenDateTimeFactory
@@ -362,6 +363,73 @@ async def test_pid_status(
     await set_fan_mode(hass, "local_pid")
 
     assert pid_state(hass) == ("local_pid", True, status)
+
+
+def _pid_lines(caplog: pytest.LogCaptureFixture, level: int) -> list[str]:
+    return [
+        message
+        for name, record_level, message in caplog.record_tuples
+        if name == "custom_components.tion.pid_manager" and record_level == level
+    ]
+
+
+@pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])
+@pytest.mark.usefixtures("init_integration")
+async def test_pid_send_failure_is_warned_once(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    cloud: FakeTionCloud,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A refused command is warned once per streak of failed steps.
+
+    The line names the model and the error type, not the breezer's id or the
+    cloud's text. The fake's device is named after its model, so leaving out the
+    name cannot be checked here.
+    """
+    caplog.set_level(logging.WARNING, logger="custom_components.tion.pid_manager")
+    send_failed = (
+        "Local PID could not command a Breezer 4S (TionCommandError); "
+        "it retries at its next step"
+    )
+    hass.states.async_set(PID_SENSOR, "1200")
+    cloud.command_error = TionCommandError(1, "refused")
+
+    await set_fan_mode(hass, "local_pid")
+    await _pid_interval_passes(hass, freezer)
+    await _pid_interval_passes(hass, freezer)
+    assert _pid_lines(caplog, logging.WARNING) == [send_failed]
+
+    cloud.command_error = None
+    await _pid_interval_passes(hass, freezer)
+    assert pid_state(hass) == RUNNING
+    # 860 ppm asks for speed 3 of the 4S, now at 6, so the next step sends.
+    hass.states.async_set(PID_SENSOR, "860")
+    cloud.command_error = TionCommandError(1, "refused")
+    await _pid_interval_passes(hass, freezer)
+
+    assert _pid_lines(caplog, logging.WARNING) == [send_failed, send_failed]
+
+
+@pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])
+@pytest.mark.usefixtures("init_integration")
+async def test_pid_step_is_logged(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A step writes what its speed comes from at the debug level.
+
+    At 1200 ppm, target 800: P = 0.5 · 400 = 200 and the output 20 + 200 = 220 %,
+    over 100 %, so the 4S runs at its top speed 6.
+    """
+    caplog.set_level(logging.DEBUG, logger="custom_components.tion.pid_manager")
+    hass.states.async_set(PID_SENSOR, "1200")
+
+    await set_fan_mode(hass, "local_pid")
+
+    assert _pid_lines(caplog, logging.DEBUG) == [
+        f"Local PID step of {BREEZER_4S}: CO2 1200 ppm, target 800 ppm, "
+        "speed limits 1-6, P 200.0, I 0.0, D 0.0, output 220.0%, speed 6"
+    ]
 
 
 @pytest.mark.parametrize(

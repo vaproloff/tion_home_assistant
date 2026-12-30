@@ -84,7 +84,9 @@ class TionCoordinator(DataUpdateCoordinator[TionAccount]):
         self.data = self.cloud.account
         if self.cloud.connected:
             self._cancel_grace()
-            self.channel_up = True
+            if not self.channel_up:
+                self.channel_up = True
+                _LOGGER.info("The Tion live channel is back")
         elif self.channel_up and self._unsub_grace is None:
             self._unsub_grace = async_call_later(
                 self.hass, DISCONNECT_GRACE, self._grace_expired
@@ -127,6 +129,10 @@ class TionCoordinator(DataUpdateCoordinator[TionAccount]):
     def _grace_expired(self, _now: datetime) -> None:
         self._unsub_grace = None
         self.channel_up = False
+        _LOGGER.info(
+            "The Tion live channel has been down for %s seconds; devices are unavailable",
+            DISCONNECT_GRACE,
+        )
         self.async_update_listeners()
 
     @callback

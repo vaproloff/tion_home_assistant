@@ -283,26 +283,42 @@ class TionPidManager:
         if isinstance(data, PidStatus):
             return data
         breezer, co2 = data
+        target = self.target(breezer_id)
         speed_min, speed_max = self.effective_limits(breezer_id)
         output = pid.controller.calculate(
             source_co2=co2,
-            target_co2=self.target(breezer_id),
+            target_co2=target,
             speed_min=speed_min,
             speed_max=speed_max,
             device_max_speed=breezer.speed_max,
             now=time.monotonic(),
+        )
+        _LOGGER.debug(
+            "Local PID step of %s: CO2 %.0f ppm, target %s ppm, speed limits %s-%s, "
+            "P %.1f, I %.1f, D %.1f, output %.1f%%, speed %s",
+            breezer_id,
+            co2,
+            target,
+            speed_min,
+            speed_max,
+            output.p_output,
+            output.i_output,
+            output.d_output,
+            output.raw_output,
+            output.speed,
         )
         if not (changes := _command_changes(breezer, output)):
             return PidStatus.RUNNING
         try:
             await self._coordinator.cloud.async_command(breezer.command(**changes))
         except TionError as err:
-            # No name or ID in the log; the error text names the device.
-            _LOGGER.warning(
-                "Local PID could not command a %s (%s); it retries at its next step",
-                MODEL_NAMES.get(breezer.device.product_id, "breezer"),
-                type(err).__name__,
-            )
+            if pid.status is not PidStatus.SEND_FAILED:
+                # Only the error type: its text names the device.
+                _LOGGER.warning(
+                    "Local PID could not command a %s (%s); it retries at its next step",
+                    MODEL_NAMES.get(breezer.device.product_id, "breezer"),
+                    type(err).__name__,
+                )
             return PidStatus.SEND_FAILED
         return PidStatus.RUNNING
 
