@@ -147,7 +147,6 @@ class TionClimate(TionEntity[Breezer], ClimateEntity, RestoreEntity):
     async def async_added_to_hass(self) -> None:
         """Follow the breezer's PID and restore the regime and preset."""
         await super().async_added_to_hass()
-        self._removed = False
         self.async_on_remove(
             self._pid.add_listener(self.device_view.id, self._handle_pid_update)
         )
@@ -164,6 +163,11 @@ class TionClimate(TionEntity[Breezer], ClimateEntity, RestoreEntity):
         await super().async_will_remove_from_hass()
         self._removed = True
         self._pid.stop(self.device_view.id)
+
+    @callback
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Change the entity_id in place: PID and the listeners follow the breezer."""
+        super().async_entity_id_changed(old_entity_id)
 
     @property
     def extra_restore_state_data(self) -> TionClimateExtraData:

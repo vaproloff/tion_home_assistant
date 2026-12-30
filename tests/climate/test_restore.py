@@ -16,7 +16,7 @@ from homeassistant.components.climate import ClimateEntityStateAttribute, HVACMo
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import restore_state
+from homeassistant.helpers import entity_registry as er, restore_state
 
 from ..api.payloads import PROFILE_4S  # noqa: TID251, TID252
 from ..common import PID_SENSOR, pid_options, setup_entry  # noqa: TID251, TID252
@@ -35,6 +35,7 @@ from .common import (  # noqa: TID251
     HELD_PID,
     PID_PRESETS,
     PRESETS,
+    RENAMED_CLIMATE,
     RUNNING,
     THREE,
     climate_attributes,
@@ -552,3 +553,32 @@ async def test_regime_survives_a_reload(
             await hass.async_block_till_done()
 
     assert (pid_state(hass), current_preset(hass)) == (pid, preset_mode)
+
+
+@pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])
+async def test_renamed_climate_survives_a_reload(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    cloud: FakeTionCloud,
+    auth: FakeAuth,
+) -> None:
+    """The restore data follows the new entity_id, so PID runs again; a guard."""
+    hass.states.async_set(PID_SENSOR, "1200")
+    with patch("custom_components.tion.PLATFORMS", [Platform.CLIMATE]):
+        await setup_entry(hass, config_entry, cloud, auth)
+        await take_steps(hass, "pid")
+        er.async_get(hass).async_update_entity(
+            CLIMATE_4S, new_entity_id=RENAMED_CLIMATE
+        )
+        await hass.async_block_till_done()
+        # The stopped fake stays disconnected; the reload gets a new cloud.
+        reloaded = FakeTionCloud(replace(cloud.account, connected=True))
+
+        with patch(
+            "custom_components.tion.async_create_cloud",
+            return_value=(auth, reloaded),
+        ):
+            assert await hass.config_entries.async_reload(config_entry.entry_id)
+            await hass.async_block_till_done()
+
+    assert pid_state(hass) == RUNNING

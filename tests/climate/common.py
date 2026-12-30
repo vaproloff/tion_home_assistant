@@ -35,6 +35,7 @@ from ..fake_cloud import (  # noqa: TID251, TID252
 )
 
 CLIMATE_4S = "climate.bedroom_breezer_4s"
+RENAMED_CLIMATE = "climate.breezer"
 
 
 def command_call(device_id: str, *values: tuple[int, DPKind, Any]) -> tuple[str, Any]:

@@ -78,6 +78,7 @@ from .common import (  # noqa: TID251
     ON,
     PID_PRESETS,
     PID_PRESETS_MAY_TURN_OFF,
+    RENAMED_CLIMATE,
     RUNNING,
     THREE,
     call_climate,
@@ -1434,17 +1435,28 @@ async def test_change_ending_after_the_removal_does_not_start_pid(
 
 @pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])
 @pytest.mark.usefixtures("init_integration")
-async def test_climate_added_again_under_a_new_entity_id_starts_pid(
-    hass: HomeAssistant,
+async def test_renaming_the_climate_keeps_its_pid(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory, cloud: FakeTionCloud
 ) -> None:
-    """Removed and added again under a new entity_id, the climate starts PID; a guard."""
+    """A new entity_id leaves PID running on its own schedule."""
+    hass.states.async_set(PID_SENSOR, "860")
+    await take_steps(hass, "pid")
     hass.states.async_set(PID_SENSOR, "1200")
-    er.async_get(hass).async_update_entity(CLIMATE_4S, new_entity_id="climate.breezer")
+    cloud.calls.clear()
+
+    er.async_get(hass).async_update_entity(CLIMATE_4S, new_entity_id=RENAMED_CLIMATE)
     await hass.async_block_till_done()
 
-    await set_fan_mode(hass, "local_pid")
+    # A PID started afresh would step at once.
+    assert (cloud.calls, hass.states.get(CLIMATE_4S), pid_state(hass)) == (
+        [],
+        None,
+        RUNNING,
+    )
 
-    assert pid_state(hass) == RUNNING
+    await _pid_interval_passes(hass, freezer)
+
+    assert cloud.calls == [command_call(BREEZER_4S, (140, DPKind.INT, 6))]
 
 
 @pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])
