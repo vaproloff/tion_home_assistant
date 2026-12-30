@@ -5,6 +5,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import AbstractContextManager, nullcontext as does_not_raise
 from datetime import timedelta
 from functools import partial
+from itertools import pairwise
 import logging
 from typing import Any
 
@@ -27,6 +28,7 @@ from custom_components.tion.const import (
     CONF_PID_BREEZERS,
     CONF_PID_ENABLED,
     CONF_PID_KI,
+    DOMAIN,
 )
 from homeassistant.components.climate import (
     ClimateEntityCapabilityAttribute,
@@ -104,6 +106,7 @@ ON_AT_6 = command_call(BREEZER_4S, (70, DPKind.BOOL, True), (140, DPKind.INT, 6)
 FOUR = ("4", False, "inactive")
 ROOM_AUTO_WAITS = ("auto", False, "inactive")
 PRESET_OF = {"pid": "none", "eco": "eco"}
+RENAMED_SENSOR = "sensor.living_room_co2"
 
 
 def _room_auto_on(cloud: FakeTionCloud) -> bool:
@@ -1457,6 +1460,165 @@ async def test_renaming_the_climate_keeps_its_pid(
     await _pid_interval_passes(hass, freezer)
 
     assert cloud.calls == [command_call(BREEZER_4S, (140, DPKind.INT, 6))]
+
+
+def _register_pid_sensor(hass: HomeAssistant) -> None:
+    entry = er.async_get(hass).async_get_or_create(
+        Platform.SENSOR, "test", "room_co2", suggested_object_id="room_co2"
+    )
+    assert entry.entity_id == PID_SENSOR
+
+
+@pytest.mark.parametrize(
+    "renames",
+    [
+        pytest.param((RENAMED_SENSOR,), id="once"),
+        pytest.param((RENAMED_SENSOR, "sensor.co2"), id="twice"),
+    ],
+)
+@pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])
+@pytest.mark.usefixtures("init_integration")
+async def test_pid_follows_its_renamed_sensor(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    config_entry: MockConfigEntry,
+    cloud: FakeTionCloud,
+    renames: tuple[str, ...],
+) -> None:
+    """Running PID reads its sensor under the new entity_id, which the options keep."""
+    _register_pid_sensor(hass)
+    hass.states.async_set(PID_SENSOR, "860")
+    await take_steps(hass, "pid")
+    registry = er.async_get(hass)
+    for old, new in pairwise((PID_SENSOR, *renames)):
+        registry.async_update_entity(old, new_entity_id=new)
+        # Core removes the old state itself only for an entity that is loaded.
+        hass.states.async_remove(old)
+        await hass.async_block_till_done()
+    hass.states.async_set(renames[-1], "1200")
+    cloud.calls.clear()
+
+    await _pid_interval_passes(hass, freezer)
+
+    assert (
+        cloud.calls,
+        pid_state(hass),
+        config_entry.options[CONF_PID_BREEZERS][BREEZER_4S][CONF_CO2_SENSOR_ENTITY_ID],
+    ) == ([command_call(BREEZER_4S, (140, DPKind.INT, 6))], RUNNING, renames[-1])
+
+
+async def _leave_as_set_up(hass: HomeAssistant, config_entry: MockConfigEntry) -> None:
+    """Change nothing before the rename."""
+
+
+async def _unload_entry(hass: HomeAssistant, config_entry: MockConfigEntry) -> None:
+    await hass.config_entries.async_unload(config_entry.entry_id)
+
+
+async def _add_other_entry(hass: HomeAssistant, config_entry: MockConfigEntry) -> None:
+    MockConfigEntry(
+        domain=DOMAIN, unique_id="other", options=pid_options()
+    ).add_to_hass(hass)
+
+
+@pytest.mark.parametrize(
+    ("options", "prepare"),
+    [
+        pytest.param(
+            {
+                CONF_PID_BREEZERS: {
+                    **pid_options()[CONF_PID_BREEZERS],
+                    **pid_options(BREEZER_3S)[CONF_PID_BREEZERS],
+                }
+            },
+            _leave_as_set_up,
+            id="two_breezers",
+        ),
+        pytest.param(
+            pid_options(pid_enabled=False), _leave_as_set_up, id="pid_turned_off"
+        ),
+        pytest.param(pid_options(), _unload_entry, id="entry_not_loaded"),
+        pytest.param(pid_options(), _add_other_entry, id="other_entry"),
+    ],
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_stored_pid_settings_follow_the_renamed_sensor(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    prepare: Callable[[HomeAssistant, MockConfigEntry], Awaitable[None]],
+) -> None:
+    """The PID settings of every breezer and entry, on or off, loaded or not, follow."""
+    _register_pid_sensor(hass)
+    await prepare(hass, config_entry)
+
+    er.async_get(hass).async_update_entity(PID_SENSOR, new_entity_id=RENAMED_SENSOR)
+    await hass.async_block_till_done()
+
+    assert {
+        pid[CONF_CO2_SENSOR_ENTITY_ID]
+        for entry in hass.config_entries.async_entries(DOMAIN)
+        for pid in entry.options[CONF_PID_BREEZERS].values()
+    } == {RENAMED_SENSOR}
+
+
+@pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])
+@pytest.mark.usefixtures("init_integration")
+async def test_pid_without_its_settings_pauses(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    config_entry: MockConfigEntry,
+    cloud: FakeTionCloud,
+) -> None:
+    """Running PID whose settings the options lost has no sensor to read.
+
+    The options form that removes PID saves the options before the reload.
+    """
+    hass.states.async_set(PID_SENSOR, "860")
+    await take_steps(hass, "pid")
+    hass.states.async_set(PID_SENSOR, "1200")
+    cloud.calls.clear()
+    hass.config_entries.async_update_entry(config_entry, options={})
+
+    await _pid_interval_passes(hass, freezer)
+
+    assert (cloud.calls, pid_state(hass)) == (
+        [],
+        ("local_pid", True, "paused_sensor_unavailable"),
+    )
+
+
+def _rename_the_climate(hass: HomeAssistant) -> None:
+    er.async_get(hass).async_update_entity(CLIMATE_4S, new_entity_id=RENAMED_CLIMATE)
+
+
+def _remove_the_sensor(hass: HomeAssistant) -> None:
+    er.async_get(hass).async_remove(PID_SENSOR)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(_rename_the_climate, id="other_renamed"),
+        pytest.param(_remove_the_sensor, id="sensor_removed"),
+    ],
+)
+@pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])
+@pytest.mark.usefixtures("init_integration")
+async def test_registry_changes_that_leave_the_pid_options(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    change: Callable[[HomeAssistant], None],
+) -> None:
+    """Another entity renamed or the sensor removed keeps the sensor; a guard."""
+    _register_pid_sensor(hass)
+
+    change(hass)
+    await hass.async_block_till_done()
+
+    assert (
+        config_entry.options[CONF_PID_BREEZERS][BREEZER_4S][CONF_CO2_SENSOR_ENTITY_ID]
+        == PID_SENSOR
+    )
 
 
 @pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])

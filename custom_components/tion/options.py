@@ -65,6 +65,24 @@ def with_entry(
     return result
 
 
+def with_sensor_renamed(
+    options: Mapping[str, Any], old: str, new: str
+) -> dict[str, Any] | None:
+    """Return a copy of the options with the CO2 sensor old renamed new.
+
+    Every breezer's PID settings follow, on or off; None when none use old.
+    """
+    breezers = options.get(CONF_PID_BREEZERS, {})
+    renamed = {
+        breezer_id: {**pid, CONF_CO2_SENSOR_ENTITY_ID: new}
+        for breezer_id, pid in breezers.items()
+        if pid.get(CONF_CO2_SENSOR_ENTITY_ID) == old
+    }
+    if not renamed:
+        return None
+    return {**options, CONF_PID_BREEZERS: {**breezers, **renamed}}
+
+
 def is_pid_set_up(pid: PidOptions) -> bool:
     """Return whether the settings turn local PID on with a sensor chosen."""
     return bool(pid.get(CONF_PID_ENABLED) and pid.get(CONF_CO2_SENSOR_ENTITY_ID))

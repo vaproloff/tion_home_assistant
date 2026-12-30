@@ -7,7 +7,7 @@ from functools import partial
 import logging
 import math
 import time
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import Any, NamedTuple
 
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
@@ -82,11 +82,6 @@ class _BreezerPid:
                 base_output=pid.get(CONF_PID_BASE_OUTPUT, DEFAULT_PID_BASE_OUTPUT),
             )
         )
-        sensor = pid[CONF_CO2_SENSOR_ENTITY_ID]
-        if TYPE_CHECKING:
-            # Only set-up PID gets a _BreezerPid, and set-up PID has a sensor.
-            assert sensor is not None
-        self.sensor = sensor
         self.interval = timedelta(
             seconds=pid.get(CONF_PID_INTERVAL, DEFAULT_PID_INTERVAL)
         )
@@ -124,8 +119,7 @@ class TionPidManager:
 
     def can_step(self, breezer_id: str) -> bool:
         """Return whether nothing would pause a step of the breezer's PID now."""
-        pid = self._pids[breezer_id]
-        return isinstance(self._step_data(breezer_id, pid), _StepData)
+        return isinstance(self._step_data(breezer_id), _StepData)
 
     def status(self, breezer_id: str) -> PidStatus:
         """Return what the breezer's local PID is doing."""
@@ -253,14 +247,19 @@ class TionPidManager:
             pid.status = status
             self._notify(pid)
 
-    def _step_data(self, breezer_id: str, pid: _BreezerPid) -> _StepData | PidStatus:
+    def _step_data(self, breezer_id: str) -> _StepData | PidStatus:
         """Return what a step needs, or the status that pauses it."""
         if not self._coordinator.device_available(breezer_id):
             return PidStatus.PAUSED_DEVICE_UNAVAILABLE
         breezer = self._breezer(breezer_id)
         if breezer is None or breezer.speed is None or breezer.is_on is None:
             return PidStatus.PAUSED_INVALID_DEVICE_DATA
-        if (co2 := self._sensor_value(pid.sensor)) is None:
+        # Read each step to follow renames; options saved without PID before
+        # the reload have no sensor.
+        sensor = breezer_pid(self._entry.options, breezer_id).get(
+            CONF_CO2_SENSOR_ENTITY_ID
+        )
+        if (co2 := self._sensor_value(sensor)) is None:
             return PidStatus.PAUSED_SENSOR_UNAVAILABLE
         return _StepData(breezer, co2)
 
@@ -271,7 +270,7 @@ class TionPidManager:
         return self.limits(breezer_id)
 
     async def _async_regulate(self, breezer_id: str, pid: _BreezerPid) -> PidStatus:
-        data = self._step_data(breezer_id, pid)
+        data = self._step_data(breezer_id)
         if isinstance(data, PidStatus):
             return data
         breezer, co2 = data
@@ -314,8 +313,8 @@ class TionPidManager:
             return PidStatus.SEND_FAILED
         return PidStatus.RUNNING
 
-    def _sensor_value(self, entity_id: str) -> float | None:
-        state = self._hass.states.get(entity_id)
+    def _sensor_value(self, entity_id: str | None) -> float | None:
+        state = self._hass.states.get(entity_id) if entity_id is not None else None
         if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
             return None
         try:

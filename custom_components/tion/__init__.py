@@ -1,12 +1,18 @@
 """The Tion integration."""
 
 import logging
+from typing import TYPE_CHECKING
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    entity_registry as er,
+)
+from homeassistant.helpers.typing import ConfigType
 
 from .api import (
     Breezer,
@@ -22,6 +28,7 @@ from .const import CONF_DEVICE_KEY, DOMAIN, MODEL_NAMES, PID_NUMBER_KEYS
 from .coordinator import TionConfigEntry, TionCoordinator, TionRuntimeData
 from .entity import unique_id
 from .migration import async_delete_migration_issue, async_migrate_old_setup
+from .options import with_sensor_renamed
 from .pid_manager import TionPidManager
 from .reauth import (
     async_abort_reauth_flows,
@@ -42,6 +49,14 @@ PLATFORMS = [
     Platform.SENSOR,
     Platform.SWITCH,
 ]
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Set up the Tion integration."""
+    _async_follow_sensor_renames(hass)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: TionConfigEntry) -> bool:
@@ -129,6 +144,36 @@ async def async_remove_config_entry_device(
     return not any(
         domain == DOMAIN and account.device(device_id) is not None
         for domain, device_id in device_entry.identifiers
+    )
+
+
+@callback
+def _async_follow_sensor_renames(hass: HomeAssistant) -> None:
+    """Keep the CO2 sensor of local PID in the options when it is renamed.
+
+    Followed for the integration, not per entry, so that an entry that is not
+    loaded, while it retries its setup or waits for a new login, keeps up too.
+    """
+
+    @callback
+    def _async_is_rename(event_data: er.EventEntityRegistryUpdatedData) -> bool:
+        return "old_entity_id" in event_data
+
+    @callback
+    def _async_sensor_renamed(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+        if TYPE_CHECKING:
+            assert event.data["action"] == "update"
+        old_entity_id = event.data["old_entity_id"]
+        new_entity_id = event.data["entity_id"]
+        for entry in hass.config_entries.async_entries(DOMAIN):
+            options = with_sensor_renamed(entry.options, old_entity_id, new_entity_id)
+            if options is not None:
+                hass.config_entries.async_update_entry(entry, options=options)
+
+    hass.bus.async_listen(
+        er.EVENT_ENTITY_REGISTRY_UPDATED,
+        _async_sensor_renamed,
+        event_filter=_async_is_rename,
     )
 
 
