@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractContextManager, nullcontext as does_not_raise
 from datetime import timedelta
+from functools import partial
 import logging
 from typing import Any
 
@@ -1364,6 +1365,76 @@ async def test_removing_the_climate_stops_its_pid(
     await hass.async_block_till_done()
 
     assert cloud.calls == []
+
+
+@pytest.mark.parametrize(
+    "remove",
+    [
+        pytest.param(_remove_climate, id="removed"),
+        pytest.param(_disable_climate, id="disabled"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("steps", "change", "error", "outcome"),
+    [
+        pytest.param(("pid", "off"), _heat_in_ha, None, does_not_raise(), id="on"),
+        pytest.param(
+            ("pid",),
+            partial(set_fan_mode, fan_mode="4"),
+            TionConnectionError("lost"),
+            pytest.raises(HomeAssistantError),
+            id="failed",
+        ),
+    ],
+)
+@pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])
+@pytest.mark.usefixtures("init_integration")
+async def test_change_ending_after_the_removal_does_not_start_pid(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    config_entry: MockConfigEntry,
+    cloud: FakeTionCloud,
+    remove: Callable[[HomeAssistant], None],
+    steps: tuple[str, ...],
+    change: Callable[[HomeAssistant], Awaitable[None]],
+    error: TionConnectionError | None,
+    outcome: AbstractContextManager[object],
+) -> None:
+    """Turning on or a failed change's rollback starts no PID after the removal."""
+    hass.states.async_set(PID_SENSOR, "1200")
+    await take_steps(hass, *steps)
+    pid = config_entry.runtime_data.pid
+    cloud.hold = asyncio.Event()
+    cloud.command_error = error
+    pending = asyncio.create_task(change(hass))
+    await asyncio.sleep(0)
+    cloud.command_error = None
+    remove(hass)
+    cloud.calls.clear()
+
+    cloud.hold.set()
+    with outcome:
+        await pending
+    # A PID that came back would have a new speed to send.
+    hass.states.async_set(PID_SENSOR, "860")
+    await _pid_interval_passes(hass, freezer)
+
+    assert (pid.is_active(BREEZER_4S), cloud.calls) == (False, [])
+
+
+@pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])
+@pytest.mark.usefixtures("init_integration")
+async def test_climate_added_again_under_a_new_entity_id_starts_pid(
+    hass: HomeAssistant,
+) -> None:
+    """Removed and added again under a new entity_id, the climate starts PID; a guard."""
+    hass.states.async_set(PID_SENSOR, "1200")
+    er.async_get(hass).async_update_entity(CLIMATE_4S, new_entity_id="climate.breezer")
+    await hass.async_block_till_done()
+
+    await set_fan_mode(hass, "local_pid")
+
+    assert pid_state(hass) == RUNNING
 
 
 @pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])

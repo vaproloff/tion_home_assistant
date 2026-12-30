@@ -140,10 +140,14 @@ class TionClimate(TionEntity[Breezer], ClimateEntity, RestoreEntity):
         self._held: HeldRegime | None = None
         # Held while the regime changes: one change at a time.
         self._regime_lock = asyncio.Lock()
+        # A change that ends after the removal must not start PID: nothing would
+        # stop it.
+        self._removed = False
 
     async def async_added_to_hass(self) -> None:
         """Follow the breezer's PID and restore the regime and preset."""
         await super().async_added_to_hass()
+        self._removed = False
         self.async_on_remove(
             self._pid.add_listener(self.device_view.id, self._handle_pid_update)
         )
@@ -158,6 +162,7 @@ class TionClimate(TionEntity[Breezer], ClimateEntity, RestoreEntity):
     async def async_will_remove_from_hass(self) -> None:
         """Stop the breezer's PID; its regime is stored already for a reload."""
         await super().async_will_remove_from_hass()
+        self._removed = True
         self._pid.stop(self.device_view.id)
 
     @property
@@ -482,7 +487,7 @@ class TionClimate(TionEntity[Breezer], ClimateEntity, RestoreEntity):
     @callback
     def _start_pid(self) -> None:
         self._held = None
-        if not self._room_auto_enabled:
+        if not self._room_auto_enabled and not self._removed:
             self._pid.start(self.device_view.id)
 
     @contextmanager
@@ -494,7 +499,7 @@ class TionClimate(TionEntity[Breezer], ClimateEntity, RestoreEntity):
         try:
             yield
         except BaseException:
-            if was_active and not self._room_auto_enabled:
+            if was_active and not self._room_auto_enabled and not self._removed:
                 self._pid.start(breezer_id)
             raise
         self._held = None
