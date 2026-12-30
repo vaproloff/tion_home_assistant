@@ -95,6 +95,7 @@ TWO_IN_A_ROOM = replace_device(AUTO_ON, BREEZER_3S, room_id=BEDROOM_ID)
 PID_MAY_TURN_OFF = pytest.mark.parametrize(
     "options", [pytest.param(pid_options(pid_min_speed=0), id="may_turn_off")]
 )
+ON_AT_6 = command_call(BREEZER_4S, (70, DPKind.BOOL, True), (140, DPKind.INT, 6))
 FOUR = ("4", False, "inactive")
 ROOM_AUTO_WAITS = ("auto", False, "inactive")
 PRESET_OF = {"pid": "none", "eco": "eco"}
@@ -708,20 +709,62 @@ async def test_other_settings_keep_pid_held(
     ]
 
 
-@pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])
+@pytest.mark.parametrize(
+    ("account", "sensor", "turn_on", "calls", "state"),
+    [
+        pytest.param(default_account(), "400", _on_in_ha, [], RUNNING, id="fresh_air"),
+        pytest.param(
+            default_account(), "1200", _on_in_ha, [ON_AT_6], RUNNING, id="stale_air"
+        ),
+        pytest.param(
+            default_account(),
+            "400",
+            _heat_in_ha,
+            [command_call(BREEZER_4S, (84, DPKind.INT, 0))],
+            RUNNING,
+            id="heat_in_fresh_air",
+        ),
+        pytest.param(
+            default_account(),
+            STATE_UNAVAILABLE,
+            _on_in_ha,
+            [ON],
+            ("local_pid", True, "paused_sensor_unavailable"),
+            id="no_co2",
+        ),
+        pytest.param(
+            _without_speed(default_account()),
+            "860",
+            _on_in_ha,
+            [ON],
+            ("local_pid", True, "paused_invalid_device_data"),
+            id="no_speed",
+        ),
+    ],
+)
+@PID_MAY_TURN_OFF
 @pytest.mark.usefixtures("init_integration")
-async def test_turning_on_without_the_co2_sensor(hass: HomeAssistant) -> None:
-    """PID is picked and says what it waits for."""
-    hass.states.async_set(PID_SENSOR, "860")
-    await set_fan_mode(hass, "local_pid")
-    await call_climate(hass, ClimateService.TURN_OFF, BREEZER_4S)
-    assert pid_state(hass) == HELD
-    hass.states.async_set(PID_SENSOR, "unavailable")
+async def test_turning_on_waiting_pid(
+    hass: HomeAssistant,
+    cloud: FakeTionCloud,
+    sensor: str,
+    turn_on: Callable[[HomeAssistant], Awaitable[None]],
+    calls: list[tuple[str, Any]],
+    state: tuple[str, bool, str],
+) -> None:
+    """A waiting PID that can step decides whether the fan runs.
 
-    await call_climate(hass, ClimateService.TURN_ON, BREEZER_4S)
+    no_co2 and no_speed are a guard.
+    """
+    hass.states.async_set(PID_SENSOR, "860")
+    await take_steps(hass, "pid", "off")
+    cloud.calls.clear()
+    hass.states.async_set(PID_SENSOR, sensor)
+
+    await turn_on(hass)
     await hass.async_block_till_done()
 
-    assert pid_state(hass) == ("local_pid", True, "paused_sensor_unavailable")
+    assert (cloud.calls, pid_state(hass)) == (calls, state)
 
 
 @PID_MAY_TURN_OFF
@@ -744,9 +787,9 @@ async def test_turning_off_a_breezer_pid_has_turned_off(
 @PID_MAY_TURN_OFF
 @pytest.mark.usefixtures("init_integration")
 async def test_turning_on_in_fresh_air(
-    hass: HomeAssistant, freezer: FrozenDateTimeFactory, cloud: FakeTionCloud
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
 ) -> None:
-    """PID may turn the breezer off again at once, and runs on."""
+    """The climate is on with the fan still, and PID starts the fan later."""
     hass.states.async_set(PID_SENSOR, "860")
     await set_fan_mode(hass, "local_pid")
     await call_climate(hass, ClimateService.TURN_OFF, BREEZER_4S)
@@ -754,7 +797,6 @@ async def test_turning_on_in_fresh_air(
 
     await call_climate(hass, ClimateService.TURN_ON, BREEZER_4S)
     await hass.async_block_till_done()
-    assert pid_state(hass) == RUNNING
     assert shown_climate(hass) == ("heat", "idle", "local_pid", 0)
 
     hass.states.async_set(PID_SENSOR, "1200")
@@ -1326,9 +1368,7 @@ async def test_turning_on_lets_pid_step_at_once(
 
     await take_steps(hass, "on")
 
-    assert cloud.calls == [
-        command_call(BREEZER_4S, (70, DPKind.BOOL, True), (140, DPKind.INT, 6))
-    ]
+    assert cloud.calls == [ON_AT_6]
 
 
 @pytest.mark.parametrize(

@@ -27,7 +27,7 @@ from homeassistant.components.climate import (
     ClimateServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
@@ -464,6 +464,8 @@ async def test_our_on_answered_after_its_timeout(
     """A late answer to Home Assistant's own command is not the app's."""
     await _run_pid(hass)
     await _power(hass, ClimateService.TURN_OFF)
+    # PID that cannot step leaves turning on to Home Assistant.
+    hass.states.async_set(PID_SENSOR, STATE_UNAVAILABLE)
     call, command = await _begin(hass, broker, ClimateService.TURN_ON)
     with pytest.raises(HomeAssistantError):
         await call
@@ -506,6 +508,8 @@ async def test_turning_on_and_off_at_once(
     """The off waits for the answer to turning on, and has the last word."""
     await _run_pid(hass)
     await _power(hass, ClimateService.TURN_OFF)
+    # PID that cannot step leaves turning on to Home Assistant.
+    hass.states.async_set(PID_SENSOR, STATE_UNAVAILABLE)
     on_call, turn_on = await _begin(hass, broker, ClimateService.TURN_ON)
     off_call = asyncio.create_task(_power(hass, ClimateService.TURN_OFF))
     await asyncio.sleep(0)

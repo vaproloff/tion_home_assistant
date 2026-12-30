@@ -124,13 +124,9 @@ class TionPidManager:
         return (pid := self._pids.get(breezer_id)) is not None and pid.active
 
     def can_step(self, breezer_id: str) -> bool:
-        """Return whether local PID drives the breezer and nothing pauses its step."""
-        pid = self._pids.get(breezer_id)
-        return (
-            pid is not None
-            and pid.active
-            and isinstance(self._step_data(breezer_id, pid), _StepData)
-        )
+        """Return whether nothing would pause a step of the breezer's PID now."""
+        pid = self._pids[breezer_id]
+        return isinstance(self._step_data(breezer_id, pid), _StepData)
 
     def status(self, breezer_id: str) -> PidStatus:
         """Return what the breezer's local PID is doing."""
