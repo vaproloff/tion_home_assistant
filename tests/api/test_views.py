@@ -7,6 +7,7 @@ from uuid import UUID
 import pytest
 
 from custom_components.tion.api.datapoints import DPKind, DPValue
+from custom_components.tion.api.exceptions import TionSpeedOutOfRangeError
 from custom_components.tion.api.model import Device
 from custom_components.tion.api.profiles import DeviceProfile
 from custom_components.tion.api.views import (
@@ -463,8 +464,6 @@ def test_3s_heater_command(profiles: dict[UUID, DeviceProfile]) -> None:
     ("profile_id", "changes"),
     [
         pytest.param(PROFILE_3S, {"sound": True}, id="unsupported"),
-        pytest.param(PROFILE_4S, {"speed": 7}, id="speed_above_max"),
-        pytest.param(PROFILE_4S, {"speed": -1}, id="negative_speed"),
         pytest.param(PROFILE_4S, {"target_temperature": 31}, id="too_warm"),
         pytest.param(PROFILE_4S, {"target_temperature": -1}, id="too_cold"),
         pytest.param(PROFILE_4S, {"filter_reset": False}, id="filter_reset_false"),
@@ -481,6 +480,16 @@ def test_breezer_command_errors(
 
     with pytest.raises(ValueError):
         breezer.command(**changes)
+
+
+@pytest.mark.parametrize(
+    "speed",
+    [pytest.param(7, id="above_max"), pytest.param(-1, id="negative")],
+)
+def test_speed_out_of_range(profiles: dict[UUID, DeviceProfile], speed: int) -> None:
+    """A speed the breezer cannot run at has its own error: the top speed can drop."""
+    with pytest.raises(TionSpeedOutOfRangeError):
+        _breezer(profiles, PROFILE_4S).command(speed=speed)
 
 
 def test_station_commands(profiles: dict[UUID, DeviceProfile]) -> None:

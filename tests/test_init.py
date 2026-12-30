@@ -184,6 +184,24 @@ async def test_start_errors(
     assert auth.listeners == []
 
 
+async def test_setup_cloud_error_carries_no_cloud_text(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    cloud: FakeTionCloud,
+    auth: FakeAuth,
+) -> None:
+    """The reason of a setup retry leaves out the cloud's own words."""
+    cloud.start_error = TionApiError("raw text")
+
+    await setup_entry(hass, config_entry, cloud, auth)
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert config_entry.error_reason_translation_key == "cloud_error"
+    assert config_entry.error_reason_translation_placeholders is None
+    # Home Assistant drops the final period of a translated message.
+    assert config_entry.reason == "The Tion cloud returned an error"
+
+
 @pytest.mark.parametrize(
     "error",
     [

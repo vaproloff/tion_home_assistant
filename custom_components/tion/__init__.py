@@ -88,9 +88,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TionConfigEntry) -> bool
     except TionApiError as err:
         async_note_failed_start(hass, entry)
         raise ConfigEntryNotReady(
-            translation_domain=DOMAIN,
-            translation_key="cloud_error",
-            translation_placeholders={"message": str(err)},
+            translation_domain=DOMAIN, translation_key="cloud_error"
         ) from err
     if async_forget_failed_starts(hass, entry):
         async_abort_reauth_flows(hass, entry)

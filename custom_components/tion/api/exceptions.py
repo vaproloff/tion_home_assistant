@@ -59,3 +59,19 @@ class TionCommandError(TionApiError):
         super().__init__(f"Command refused ({code}): {message}")
         self.code = code
         self.message = message
+
+
+class TionDeviceNotFoundError(ValueError):
+    """The device is not in the account."""
+
+
+class TionNoAutoModeError(ValueError):
+    """The room is not in the account or has no auto mode to change."""
+
+
+class TionSpeedLimitsError(ValueError):
+    """The change would put the auto mode's minimum speed above its maximum."""
+
+
+class TionSpeedOutOfRangeError(ValueError):
+    """The breezer cannot run at this speed."""

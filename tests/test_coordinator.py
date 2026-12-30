@@ -3,6 +3,7 @@
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import timedelta
+import logging
 from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -97,6 +98,27 @@ async def test_refresh_errors(
     assert not coordinator.last_update_success
     assert isinstance(coordinator.last_exception, UpdateFailed)
     assert coordinator.last_exception.translation_key == translation_key
+
+
+@pytest.mark.usefixtures("coordinator")
+async def test_refresh_cloud_error_carries_no_cloud_text(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    cloud: FakeTionCloud,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The log line of a failed refresh leaves out the cloud's own words."""
+    cloud.refresh_error = TionApiError("raw text")
+
+    await _tick(hass, freezer, 61)
+
+    (line,) = (
+        message
+        for name, level, message in caplog.record_tuples
+        if name == "custom_components.tion.coordinator" and level == logging.ERROR
+    )
+    # Home Assistant drops the final period of a translated message.
+    assert line.endswith("The Tion cloud returned an error")
 
 
 async def test_refresh_auth_error_asks_to_sign_in_and_keeps_refreshing(

@@ -152,9 +152,7 @@ class TionCoordinator(DataUpdateCoordinator[TionAccount]):
         except TionApiError as err:
             self._async_sync_reauth()
             raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="cloud_error",
-                translation_placeholders={"message": str(err)},
+                translation_domain=DOMAIN, translation_key="cloud_error"
             ) from err
         self._async_sync_reauth()
         return self.cloud.account

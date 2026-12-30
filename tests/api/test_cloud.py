@@ -25,7 +25,10 @@ from custom_components.tion.api.exceptions import (
     TionAuthStaleError,
     TionCommandError,
     TionConnectionError,
+    TionDeviceNotFoundError,
     TionDeviceTimeoutError,
+    TionNoAutoModeError,
+    TionSpeedLimitsError,
 )
 from custom_components.tion.api.model import AutoControl, Device
 from custom_components.tion.api.nats import NatsConnection, TaskFactory
@@ -1495,7 +1498,7 @@ async def test_command_for_unknown_device(harness: Harness) -> None:
     """Commands must target a device of the account."""
     await harness.cloud.async_start()
 
-    with pytest.raises(ValueError) as exc_info:
+    with pytest.raises(TionDeviceNotFoundError) as exc_info:
         await harness.cloud.async_command(
             DeviceCommand("NOPE000001", (DPValue(70, DPKind.BOOL, True),))
         )
@@ -1583,7 +1586,7 @@ async def test_set_auto_control_on_room_without_auto(
     ]
     await harness.cloud.async_start()
 
-    with pytest.raises(ValueError) as exc_info:
+    with pytest.raises(TionNoAutoModeError) as exc_info:
         await harness.cloud.async_set_auto_control(ROOM_ID, enabled=True)
     assert str(ROOM_ID) not in str(exc_info.value)
     await harness.cloud.async_set_auto_control(
@@ -1635,19 +1638,26 @@ async def test_set_auto_control_algorithm(
 
 
 @pytest.mark.parametrize(
-    ("room_id", "changes"),
+    ("room_id", "changes", "error"),
     [
-        pytest.param(ROOM_ID, {"speed_min": 6}, id="min_above_max"),
-        pytest.param(UUID(int=404), {"enabled": True}, id="unknown_room"),
+        pytest.param(
+            ROOM_ID, {"speed_min": 6}, TionSpeedLimitsError, id="min_above_max"
+        ),
+        pytest.param(
+            UUID(int=404), {"enabled": True}, TionNoAutoModeError, id="unknown_room"
+        ),
     ],
 )
 async def test_set_auto_control_rejects(
-    harness: Harness, room_id: UUID, changes: dict[str, Any]
+    harness: Harness,
+    room_id: UUID,
+    changes: dict[str, Any],
+    error: type[ValueError],
 ) -> None:
     """Invalid requests fail before reaching the server; the error carries no ID."""
     await harness.cloud.async_start()
 
-    with pytest.raises(ValueError) as exc_info:
+    with pytest.raises(error) as exc_info:
         await harness.cloud.async_set_auto_control(room_id, **changes)
 
     assert str(room_id) not in str(exc_info.value)

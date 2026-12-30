@@ -1,5 +1,6 @@
 """Tests for the auto mode settings of stations and the local PID settings."""
 
+import asyncio
 from dataclasses import replace
 from uuid import UUID
 
@@ -207,6 +208,28 @@ async def test_room_limits_must_stay_ordered(
 
     assert exc_info.value.translation_key == "speed_limits_invalid"
     assert cloud.calls == []
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_room_limits_crossed_by_changes_at_once(
+    hass: HomeAssistant, cloud: FakeTionCloud
+) -> None:
+    """Of two limits set at once that cross, the later is refused; the first stays."""
+    cloud.hold = asyncio.Event()
+    lower_max = asyncio.create_task(_set(hass, f"{MAGICAIR}_max_speed_set", 2))
+    await asyncio.sleep(0)
+    raise_min = asyncio.create_task(_set(hass, f"{MAGICAIR}_min_speed_set", 3))
+    await asyncio.sleep(0)
+
+    cloud.hold.set()
+    await lower_max
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await raise_min
+    assert exc_info.value.translation_key == "speed_limits_invalid"
+    room = cloud.account.room(BEDROOM_ID)
+    assert room is not None
+    assert room.auto == replace(BEDROOM_AUTO, speed_max=2)
 
 
 @pytest.mark.usefixtures("init_integration")

@@ -316,13 +316,19 @@
       "message": "{device} did not answer the command. Check that the device is online."
     },
     "cloud_error": {
-      "message": "The Tion cloud returned an error: {message}"
+      "message": "The Tion cloud returned an error."
     },
     "command_rejected": {
-      "message": "{device} rejected the command: {message}"
+      "message": "{device} rejected the command."
     },
-    "invalid_value": {
-      "message": "The value cannot be set: {message}"
+    "device_not_found": {
+      "message": "{device} is no longer in the Tion account."
+    },
+    "no_room_auto": {
+      "message": "{device} is not in a room with an auto mode."
+    },
+    "speed_out_of_range": {
+      "message": "{device} cannot run at this speed."
     },
     "speed_limits_invalid": {
       "message": "The minimum speed cannot exceed the maximum speed"

@@ -15,6 +15,9 @@ from custom_components.tion.api import (
     Room,
     TionAccount,
     TionAuthError,
+    TionDeviceNotFoundError,
+    TionNoAutoModeError,
+    TionSpeedLimitsError,
     TionTokens,
 )
 from custom_components.tion.api.datapoints import DPKind, DPRaw, DPValue
@@ -280,7 +283,9 @@ class FakeTionCloud:
 
     A command or a change of the auto mode is recorded when called. Given a `hold`,
     it waits until the event is set; then it fails with the error its method had
-    when called, or takes effect.
+    when called, or takes effect. As in the cloud, a command for a device that is
+    not in the account fails at once, unrecorded, and a change of the auto mode is
+    checked against the room when it takes effect.
     """
 
     def __init__(self, account: TionAccount | None = None) -> None:
@@ -334,6 +339,8 @@ class FakeTionCloud:
 
     async def async_command(self, command: DeviceCommand) -> None:
         """Record the command and apply its values."""
+        if self.account.device(command.device_id) is None:
+            raise TionDeviceNotFoundError("Device is not in the account")
         self.calls.append(("command", command))
         error = self.command_error
         await self._wait_for_hold()
@@ -355,8 +362,12 @@ class FakeTionCloud:
         if error is not None:
             raise error
         room = self.account.room(room_id)
-        assert room is not None and room.auto is not None
-        self.push(set_room_auto(self.account, room_id, replace(room.auto, **changes)))
+        if room is None or room.configured_auto is None:
+            raise TionNoAutoModeError("Room is not in the account or has no auto mode")
+        auto = replace(room.configured_auto, **changes)
+        if auto.speed_min > auto.speed_max:
+            raise TionSpeedLimitsError("speed_min must not exceed speed_max")
+        self.push(set_room_auto(self.account, room_id, auto))
 
     async def _wait_for_hold(self) -> None:
         if self.hold is not None:

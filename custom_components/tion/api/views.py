@@ -5,6 +5,7 @@ from enum import StrEnum
 from typing import Any
 
 from .datapoints import DPKind, DPRaw, DPValue
+from .exceptions import TionSpeedOutOfRangeError
 from .model import Device
 from .profiles import DPSpec, DPType
 
@@ -118,7 +119,8 @@ class _DeviceView:
     def command(self, **changes: Any) -> DeviceCommand:
         """Build a command from property values and commands, e.g. filter_reset=True.
 
-        Raises ValueError for anything the model cannot take.
+        Raises ValueError for anything the model cannot take, and its subclass
+        TionSpeedOutOfRangeError for a speed the breezer cannot run at now.
         """
         if not changes:
             raise ValueError("No changes to send")
@@ -293,7 +295,9 @@ class Breezer(_DeviceView):
             case "speed":
                 speed_max = self.speed_max
                 if not 0 <= value <= speed_max:
-                    raise ValueError(f"speed={value} is out of 0..{speed_max}")
+                    raise TionSpeedOutOfRangeError(
+                        f"speed={value} is out of 0..{speed_max}"
+                    )
                 return _encode_value(self._writable("fan_speed_level"), value)
             case "target_temperature":
                 low, high = TARGET_TEMPERATURE_RANGE
