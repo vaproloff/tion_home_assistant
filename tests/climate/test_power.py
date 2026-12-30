@@ -1349,7 +1349,8 @@ async def test_removing_the_climate_stops_its_pid(
 ) -> None:
     """A removed or disabled climate stops its breezer's PID.
 
-    The step is due before the reload HA schedules 30 s after disabling an entity.
+    HA does not reload the entry when an entity is disabled, so a PID left running
+    would send a speed for 1200 ppm at its next step, 10 s later.
     """
     hass.states.async_set(PID_SENSOR, "860")
     await set_fan_mode(hass, "local_pid")
