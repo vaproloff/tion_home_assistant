@@ -7,7 +7,6 @@ import json
 from aiohttp import ClientSession, WSMsgType, web
 from aiohttp.test_utils import TestServer
 import pytest
-import pytest_asyncio
 
 from custom_components.tion.api.exceptions import (
     TionAuthError,
@@ -15,6 +14,8 @@ from custom_components.tion.api.exceptions import (
     TionError,
 )
 from custom_components.tion.api.nats import NatsConnection, TaskFactory, nats_error
+
+from .fakes import TaskRecorder  # noqa: TID251
 
 # The scripted NATS server listens on a local socket.
 pytestmark = pytest.mark.usefixtures("socket_enabled")
@@ -79,7 +80,7 @@ class FakeNatsServer:
         return json.loads(line.removeprefix(b"CONNECT "))
 
 
-@pytest_asyncio.fixture
+@pytest.fixture
 async def server() -> AsyncIterator[FakeNatsServer]:
     """Run a fake NATS server on 127.0.0.1."""
     fake = FakeNatsServer()
@@ -92,7 +93,7 @@ async def server() -> AsyncIterator[FakeNatsServer]:
     await test_server.close()
 
 
-@pytest_asyncio.fixture
+@pytest.fixture
 async def session() -> AsyncIterator[ClientSession]:
     """A client HTTP session."""
     async with ClientSession() as client_session:
@@ -138,7 +139,6 @@ async def _until(server: FakeNatsServer, data: bytes) -> None:
             await server.client_frames.get()
 
 
-@pytest.mark.asyncio
 async def test_handshake(
     server: FakeNatsServer, session: ClientSession, create_task: TaskFactory | None
 ) -> None:
@@ -180,7 +180,6 @@ async def test_handshake(
         pytest.param(b"MSG s 1 x\r\n", TionConnectionError, id="malformed"),
     ],
 )
-@pytest.mark.asyncio
 async def test_handshake_rejected(
     server: FakeNatsServer,
     session: ClientSession,
@@ -198,7 +197,6 @@ async def test_handshake_rejected(
         await server.hung_up.wait()
 
 
-@pytest.mark.asyncio
 async def test_cancelled_handshake_closes_socket(
     server: FakeNatsServer, session: ClientSession, create_task: TaskFactory | None
 ) -> None:
@@ -215,7 +213,6 @@ async def test_cancelled_handshake_closes_socket(
         await server.hung_up.wait()
 
 
-@pytest.mark.asyncio
 async def test_handshake_without_pong_times_out(
     server: FakeNatsServer, session: ClientSession, create_task: TaskFactory | None
 ) -> None:
@@ -226,7 +223,6 @@ async def test_handshake_without_pong_times_out(
         await _connect(server, session, create_task, connect_timeout=0.2)
 
 
-@pytest.mark.asyncio
 async def test_unreachable_server(session: ClientSession) -> None:
     """A refused TCP connection is a connection error."""
     with pytest.raises(TionConnectionError):
@@ -239,7 +235,6 @@ async def test_unreachable_server(session: ClientSession) -> None:
         )
 
 
-@pytest.mark.asyncio
 async def test_messages_reach_subscribers(
     server: FakeNatsServer, session: ClientSession, create_task: TaskFactory | None
 ) -> None:
@@ -280,7 +275,6 @@ async def test_messages_reach_subscribers(
     await connection.async_close()
 
 
-@pytest.mark.asyncio
 async def test_text_frames_are_accepted(
     server: FakeNatsServer, session: ClientSession, create_task: TaskFactory | None
 ) -> None:
@@ -304,7 +298,6 @@ async def test_text_frames_are_accepted(
     await connection.async_close()
 
 
-@pytest.mark.asyncio
 async def test_subscriber_error_does_not_stop_reading(
     server: FakeNatsServer, session: ClientSession, create_task: TaskFactory | None
 ) -> None:
@@ -329,7 +322,6 @@ async def test_subscriber_error_does_not_stop_reading(
     await connection.async_close()
 
 
-@pytest.mark.asyncio
 async def test_publish_and_unsubscribe_bytes(
     server: FakeNatsServer, session: ClientSession, create_task: TaskFactory | None
 ) -> None:
@@ -345,7 +337,6 @@ async def test_publish_and_unsubscribe_bytes(
     await connection.async_close()
 
 
-@pytest.mark.asyncio
 async def test_server_ping_gets_pong(
     server: FakeNatsServer, session: ClientSession, create_task: TaskFactory | None
 ) -> None:
@@ -359,7 +350,6 @@ async def test_server_ping_gets_pong(
     await connection.async_close()
 
 
-@pytest.mark.asyncio
 async def test_keepalive_timeout_reports_disconnect(
     server: FakeNatsServer, session: ClientSession, create_task: TaskFactory | None
 ) -> None:
@@ -384,7 +374,6 @@ FATAL_ERRORS = [
 
 
 @pytest.mark.parametrize(("data", "error"), FATAL_ERRORS)
-@pytest.mark.asyncio
 async def test_server_error_reports_disconnect(
     server: FakeNatsServer,
     session: ClientSession,
@@ -404,7 +393,6 @@ async def test_server_error_reports_disconnect(
 
 
 @pytest.mark.parametrize(("data", "error"), FATAL_ERRORS)
-@pytest.mark.asyncio
 async def test_server_error_right_after_login(
     server: FakeNatsServer,
     session: ClientSession,
@@ -434,7 +422,6 @@ async def test_server_error_right_after_login(
         pytest.param(b"MSG \xff 1 1\r\nx\r\n", id="subject_not_utf8"),
     ],
 )
-@pytest.mark.asyncio
 async def test_malformed_message_reports_disconnect(
     server: FakeNatsServer,
     session: ClientSession,
@@ -454,7 +441,6 @@ async def test_malformed_message_reports_disconnect(
     assert connection.closed
 
 
-@pytest.mark.asyncio
 async def test_server_close_reports_disconnect(
     server: FakeNatsServer, session: ClientSession, create_task: TaskFactory | None
 ) -> None:
@@ -470,7 +456,6 @@ async def test_server_close_reports_disconnect(
     assert [type(error) for error in disconnects.errors] == [TionConnectionError]
 
 
-@pytest.mark.asyncio
 async def test_permissions_violation_keeps_connection(
     server: FakeNatsServer, session: ClientSession, create_task: TaskFactory | None
 ) -> None:
@@ -488,7 +473,25 @@ async def test_permissions_violation_keeps_connection(
     await connection.async_close()
 
 
-@pytest.mark.asyncio
+async def test_close_waits_for_its_tasks(
+    server: FakeNatsServer, session: ClientSession, task_recorder: TaskRecorder
+) -> None:
+    """Closing returns once the reader and the keepalive have ended; a guard.
+
+    Closing the WebSocket waits for the server's answer, which already gives the
+    cancelled tasks the turn they need to end.
+    """
+    connection = await _connect(server, session, task_recorder)
+
+    await connection.async_close()
+
+    assert [task.get_name() for task in task_recorder.tasks] == [
+        "tion_nats_reader",
+        "tion_nats_keepalive",
+    ]
+    assert all(task.done() for task in task_recorder.tasks)
+
+
 async def test_close_is_silent_and_final(
     server: FakeNatsServer, session: ClientSession, create_task: TaskFactory | None
 ) -> None:

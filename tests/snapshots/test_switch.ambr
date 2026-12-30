@@ -21,12 +21,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Air Heater',
+    'object_id_base': 'Air heater',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Air Heater',
+    'original_name': 'Air heater',
     'platform': 'tion',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -39,7 +39,7 @@
 # name: test_switches[switch.bedroom_breezer_4s_air_heater-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Breezer 4S Air Heater',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Breezer 4S Air heater',
     }),
     'context': <ANY>,
     'entity_id': 'switch.bedroom_breezer_4s_air_heater',
@@ -171,12 +171,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Auto Mode',
+    'object_id_base': 'Auto mode',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Auto Mode',
+    'original_name': 'Auto mode',
     'platform': 'tion',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -189,7 +189,7 @@
 # name: test_switches[switch.bedroom_magicair_auto_mode-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'MagicAir Auto Mode',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'MagicAir Auto mode',
     }),
     'context': <ANY>,
     'entity_id': 'switch.bedroom_magicair_auto_mode',
@@ -321,12 +321,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Air Heater',
+    'object_id_base': 'Air heater',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Air Heater',
+    'original_name': 'Air heater',
     'platform': 'tion',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -339,7 +339,7 @@
 # name: test_switches[switch.living_room_breezer_3s_air_heater-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Breezer 3S Air Heater',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Breezer 3S Air heater',
     }),
     'context': <ANY>,
     'entity_id': 'switch.living_room_breezer_3s_air_heater',
@@ -371,12 +371,12 @@
     'labels': set({
     }),
     'name': None,
-    'object_id_base': 'Auto Mode',
+    'object_id_base': 'Auto mode',
     'options': dict({
     }),
     'original_device_class': None,
     'original_icon': None,
-    'original_name': 'Auto Mode',
+    'original_name': 'Auto mode',
     'platform': 'tion',
     'previous_unique_id': None,
     'suggested_object_id': None,
@@ -389,7 +389,7 @@
 # name: test_switches[switch.living_room_magicair_310_auto_mode-state]
   StateSnapshot({
     'attributes': ReadOnlyDict({
-      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'MagicAir 310 Auto Mode',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'MagicAir 310 Auto mode',
     }),
     'context': <ANY>,
     'entity_id': 'switch.living_room_magicair_310_auto_mode',

@@ -108,14 +108,15 @@ def _read_value(message: ProtoMessage, kind: DPKind) -> DPRaw:
         case DPKind.BOOL:
             return message.get_bool(kind)
         case DPKind.INT:
-            return message.get_sint64(kind)
+            return message.get_int64(kind)
+        case DPKind.ENUM | DPKind.FLAGS:
+            return message.get_int(kind)
         case DPKind.STRING:
             return message.get_str(kind)
         case DPKind.RAW:
             return message.get_bytes(kind)
         case DPKind.FLOAT:
             return message.get_float(kind)
-    return message.get_int(kind)
 
 
 def _decode_values(messages: Iterable[ProtoMessage]) -> tuple[DPValue, ...]:

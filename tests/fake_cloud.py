@@ -1,9 +1,9 @@
 """A TionCloud stand-in over a real account snapshot, for the HA layer tests."""
 
+import asyncio
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from functools import cache
-from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -15,6 +15,9 @@ from custom_components.tion.api import (
     Room,
     TionAccount,
     TionAuthError,
+    TionDeviceNotFoundError,
+    TionRoomAutoUnavailableError,
+    TionSpeedLimitsError,
     TionTokens,
 )
 from custom_components.tion.api.datapoints import DPKind, DPRaw, DPValue
@@ -28,9 +31,8 @@ from .api.payloads import (  # noqa: TID251
     PROFILE_CLEVER,
     PROFILE_CO2,
     PROFILE_O2,
+    PROFILES_FILE,
 )
-
-PROFILES_FILE = Path(__file__).parent / "api" / "fixtures" / "device_profiles.bin"
 
 LOCATION_ID = UUID(int=1)
 BEDROOM_ID = UUID(int=0x101)
@@ -277,7 +279,16 @@ class FakeAuth:
 
 
 class FakeTionCloud:
-    """Holds an account snapshot, records commands and applies them."""
+    """Holds an account snapshot, records commands and applies them.
+
+    A command or a change of the auto mode is recorded when called. Given a `hold`,
+    it waits until the event is set; then it fails with the error its method had
+    when called, or takes effect. As in the cloud, a command for a device that is
+    not in the account fails at once, unrecorded, and a change of the auto mode is
+    checked against the room after the hold, before that error. Unlike the cloud,
+    it does not create a room's missing auto mode from all four fields: no entity
+    sends them.
+    """
 
     def __init__(self, account: TionAccount | None = None) -> None:
         """Start with the default account, connected."""
@@ -286,6 +297,8 @@ class FakeTionCloud:
         self.start_error: Exception | None = None
         self.refresh_error: Exception | None = None
         self.command_error: Exception | None = None
+        self.auto_control_error: Exception | None = None
+        self.hold: asyncio.Event | None = None
         self.calls: list[tuple[str, Any]] = []
         self.refreshes = 0
         self.stopped = False
@@ -328,9 +341,13 @@ class FakeTionCloud:
 
     async def async_command(self, command: DeviceCommand) -> None:
         """Record the command and apply its values."""
+        if self.account.device(command.device_id) is None:
+            raise TionDeviceNotFoundError("Device is not in the account")
         self.calls.append(("command", command))
-        if self.command_error is not None:
-            raise self.command_error
+        error = self.command_error
+        await self._wait_for_hold()
+        if error is not None:
+            raise error
         self.push(
             set_values(
                 self.account,
@@ -342,11 +359,23 @@ class FakeTionCloud:
     async def async_set_auto_control(self, room_id: UUID, **changes: Any) -> None:
         """Record the change and apply it to the room's auto mode."""
         self.calls.append(("auto_control", (room_id, changes)))
-        if self.command_error is not None:
-            raise self.command_error
+        error = self.auto_control_error
+        await self._wait_for_hold()
         room = self.account.room(room_id)
-        assert room is not None and room.auto is not None
-        self.push(set_room_auto(self.account, room_id, replace(room.auto, **changes)))
+        if room is None or room.configured_auto is None:
+            raise TionRoomAutoUnavailableError(
+                "Room is not in the account or has no auto mode"
+            )
+        auto = replace(room.configured_auto, **changes)
+        if auto.speed_min > auto.speed_max:
+            raise TionSpeedLimitsError("speed_min must not exceed speed_max")
+        if error is not None:
+            raise error
+        self.push(set_room_auto(self.account, room_id, auto))
+
+    async def _wait_for_hold(self) -> None:
+        if self.hold is not None:
+            await self.hold.wait()
 
     def app_command(self, device_id: str, values: Mapping[int, DPValue]) -> None:
         """Have the device confirm a command sent by the Tion app."""

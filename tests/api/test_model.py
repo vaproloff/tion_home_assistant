@@ -49,6 +49,8 @@ def test_account_lookups() -> None:
     assert account.room_of(first) is ROOM
     assert account.room_of(second) is None
     assert account.location_of(second) is cottage
+    assert account.location_of_room(ROOM.id) is home
+    assert account.location_of_room(UUID(int=9)) is None
 
 
 SET_UP = AutoControl(True, 1, 4, 800)

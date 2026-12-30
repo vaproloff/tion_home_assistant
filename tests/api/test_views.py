@@ -1,15 +1,15 @@
 """Tests for the semantic device views and command building."""
 
 from dataclasses import replace
-from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 import pytest
 
 from custom_components.tion.api.datapoints import DPKind, DPValue
+from custom_components.tion.api.exceptions import TionSpeedOutOfRangeError
 from custom_components.tion.api.model import Device
-from custom_components.tion.api.profiles import DeviceProfile, decode_profiles
+from custom_components.tion.api.profiles import DeviceProfile
 from custom_components.tion.api.views import (
     FILTER_RESOURCE_SECONDS,
     Breezer,
@@ -29,7 +29,6 @@ from .payloads import (  # noqa: TID251
     PROFILE_O2,
 )
 
-FIXTURE = Path(__file__).parent / "fixtures" / "device_profiles.bin"
 DEVICE_ID = "DEV0000001"
 
 # Breezer 4S state as reported live (stage 3C), plus heater datapoints (3D).
@@ -58,12 +57,6 @@ RECORDED_MAGICAIR = (
     DPValue(110, DPKind.INT, 387),
     DPValue(113, DPKind.INT, 405),
 )
-
-
-@pytest.fixture(scope="module")
-def profiles() -> dict[UUID, DeviceProfile]:
-    """The recorded profile catalog."""
-    return decode_profiles(FIXTURE.read_bytes())
 
 
 def _device(
@@ -471,8 +464,6 @@ def test_3s_heater_command(profiles: dict[UUID, DeviceProfile]) -> None:
     ("profile_id", "changes"),
     [
         pytest.param(PROFILE_3S, {"sound": True}, id="unsupported"),
-        pytest.param(PROFILE_4S, {"speed": 7}, id="speed_above_max"),
-        pytest.param(PROFILE_4S, {"speed": -1}, id="negative_speed"),
         pytest.param(PROFILE_4S, {"target_temperature": 31}, id="too_warm"),
         pytest.param(PROFILE_4S, {"target_temperature": -1}, id="too_cold"),
         pytest.param(PROFILE_4S, {"filter_reset": False}, id="filter_reset_false"),
@@ -489,6 +480,16 @@ def test_breezer_command_errors(
 
     with pytest.raises(ValueError):
         breezer.command(**changes)
+
+
+@pytest.mark.parametrize(
+    "speed",
+    [pytest.param(7, id="above_max"), pytest.param(-1, id="negative")],
+)
+def test_speed_out_of_range(profiles: dict[UUID, DeviceProfile], speed: int) -> None:
+    """A speed the breezer cannot run at has its own error: the top speed can drop."""
+    with pytest.raises(TionSpeedOutOfRangeError):
+        _breezer(profiles, PROFILE_4S).command(speed=speed)
 
 
 def test_station_commands(profiles: dict[UUID, DeviceProfile]) -> None:

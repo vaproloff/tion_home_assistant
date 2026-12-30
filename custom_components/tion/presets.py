@@ -87,10 +87,8 @@ def baseline_to_storage(baseline: Baseline) -> dict[str, Any]:
     return {"type": TionPresetType.MANUAL.value, "speed": baseline.speed}
 
 
-def baseline_from_storage(data: Mapping[str, Any] | None) -> Baseline | None:
+def baseline_from_storage(data: Mapping[str, Any]) -> Baseline | None:
     """Rebuild a stored baseline; None for anything else, e.g. an older format."""
-    if not data:
-        return None
     match data.get("type"):
         case TionPresetType.LOCAL_PID:
             return PidBaseline()
@@ -149,10 +147,3 @@ class TionPresetController:
         """Drop back to PRESET_NONE and forget the baseline."""
         self._active = PRESET_NONE
         self._saved = None
-
-    def restore(self, active: str, saved: Baseline | None) -> None:
-        """Rehydrate after a restart; an unknown preset name is ignored."""
-        if active not in self.preset_modes:
-            return
-        self._active = active
-        self._saved = saved

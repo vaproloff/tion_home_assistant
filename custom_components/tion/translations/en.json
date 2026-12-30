@@ -1,5 +1,4 @@
 {
-  "title": "Tion",
   "config": {
     "step": {
       "user": {
@@ -87,22 +86,22 @@
         "title": "Local CO2 PID",
         "description": "Choose the breezer to set up local PID for.",
         "data": {
-          "breezer_guid": "Breezer"
+          "breezer_id": "Breezer"
         },
         "data_description": {
-          "breezer_guid": "The breezer that gets the \"PID\" fan mode driven by an external CO2 sensor from Home Assistant."
+          "breezer_id": "The breezer that gets the \"PID\" fan mode driven by an external CO2 sensor from Home Assistant."
         }
       },
       "local_pid_menu": {
         "title": "Local PID",
         "description": "Breezer: {breezer}. CO2 sensor: {sensor}. Changes apply after Done on the main options step.",
         "menu_options": {
-          "breezer": "Set up PID",
+          "pid_settings": "Set up PID",
           "pid_remove": "Remove PID",
           "init": "Back"
         }
       },
-      "breezer": {
+      "pid_settings": {
         "title": "Configure local PID",
         "description": "The default PID coefficients are recommended for typical setups. Change them only if you understand PID tuning. Saving this form returns to the local PID menu; use Done on the main options step to apply changes.",
         "data": {
@@ -128,10 +127,10 @@
         "title": "Speed presets",
         "description": "Choose the breezer whose presets to change.",
         "data": {
-          "breezer_guid": "Breezer"
+          "breezer_id": "Breezer"
         },
         "data_description": {
-          "breezer_guid": "The breezer whose climate presets to change."
+          "breezer_id": "The breezer whose climate presets to change."
         }
       },
       "presets_menu": {
@@ -193,7 +192,8 @@
     },
     "error": {
       "required": "Required",
-      "min_above_max": "Minimum speed must not be greater than maximum speed"
+      "min_above_max": "Minimum speed must not be greater than maximum speed",
+      "not_finite": "Enter a finite number"
     },
     "abort": {
       "no_breezers": "The account has no breezers, or the integration is not loaded yet"
@@ -226,7 +226,7 @@
     },
     "binary_sensor": {
       "filter_need_replacement": {
-        "name": "Filter Need Replacement"
+        "name": "Filter needs replacement"
       }
     },
     "climate": {
@@ -278,13 +278,13 @@
         "name": "CO2"
       },
       "pm25": {
-        "name": "PM25"
+        "name": "PM2.5"
       },
       "temperature_in": {
-        "name": "Inflow Temperature"
+        "name": "Inflow temperature"
       },
       "temperature_out": {
-        "name": "Outflow Temperature"
+        "name": "Outflow temperature"
       },
       "filter_replacement_days": {
         "name": "Days until filter replacement"
@@ -298,10 +298,10 @@
         "name": "Sound"
       },
       "auto_mode": {
-        "name": "Auto Mode"
+        "name": "Auto mode"
       },
       "heater": {
-        "name": "Air Heater"
+        "name": "Air heater"
       }
     }
   },
@@ -316,13 +316,19 @@
       "message": "{device} did not answer the command. Check that the device is online."
     },
     "cloud_error": {
-      "message": "The Tion cloud returned an error: {message}"
+      "message": "The Tion cloud returned an error."
     },
     "command_rejected": {
-      "message": "{device} rejected the command: {message}"
+      "message": "{device} rejected the command."
     },
-    "invalid_value": {
-      "message": "The value cannot be set: {message}"
+    "device_not_found": {
+      "message": "{device} is no longer in the Tion account."
+    },
+    "no_room_auto": {
+      "message": "{device} is not in a room with an auto mode."
+    },
+    "speed_out_of_range": {
+      "message": "{device} cannot run at this speed."
     },
     "speed_limits_invalid": {
       "message": "The minimum speed cannot exceed the maximum speed"

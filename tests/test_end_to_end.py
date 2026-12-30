@@ -10,14 +10,15 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.tion.api import (
+    TaskFactory,
+    TionAuth,
     TionCloud,
+    TionConnectionError,
     TionDeviceKey,
     TionTokens,
     cloud as cloud_module,
 )
 from custom_components.tion.api.datapoints import DPKind, DPValue
-from custom_components.tion.api.exceptions import TionConnectionError
-from custom_components.tion.api.nats import TaskFactory
 from custom_components.tion.const import CONF_PRESETS, DOMAIN
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
@@ -26,7 +27,7 @@ from homeassistant.components.climate import (
     ClimateServiceArgument,
 )
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, Platform
+from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
@@ -37,14 +38,12 @@ from .api.fakes import (  # noqa: TID251
     MISSING_PROFILE,
     SID,
     STATION,
-    FakeAuth as FakeSession,
     FakeBroker,
     FakeTransport,
     cloud_structure,
 )
 from .api.payloads import ROOM_ID, auto_control_changed, state_report  # noqa: TID251
 from .common import PID_SENSOR, entity_id, pid_options  # noqa: TID251
-from .fake_cloud import FakeAuth  # noqa: TID251
 
 
 @pytest.fixture
@@ -66,23 +65,21 @@ async def loaded_entry(
     broker: FakeBroker,
     structure: bytes,
 ) -> MockConfigEntry:
-    """Set up the entry on a real TionCloud and the entry's task factory."""
+    """Set up the entry on a real session and cloud with the entry's task factory."""
 
     async def create_cloud(
         hass: HomeAssistant,
         device_key: TionDeviceKey,
         tokens: TionTokens,
         create_task: TaskFactory,
-    ) -> tuple[FakeAuth, TionCloud]:
+    ) -> tuple[TionAuth, TionCloud]:
         transport = FakeTransport()
         transport.answers["GetFullStructureLocations"] = [structure]
+        auth = TionAuth(transport, device_key, tokens)
         cloud = TionCloud(
-            transport,
-            FakeSession(),
-            create_task=create_task,
-            connect=broker.connect,
+            transport, auth, create_task=create_task, connect=broker.connect
         )
-        return FakeAuth(), cloud
+        return auth, cloud
 
     with patch("custom_components.tion.async_create_cloud", side_effect=create_cloud):
         await hass.config_entries.async_setup(config_entry.entry_id)
@@ -226,7 +223,7 @@ PID_MAY_TURN_OFF = pytest.mark.parametrize(
     "options", [pytest.param(pid_options(BREEZER, pid_min_speed=0), id="may_turn_off")]
 )
 # The state, the fan mode and whether PID drives the breezer.
-HELD = ("off", "local_pid", False)
+OFF_WITH_PID_HELD = ("off", "local_pid", False)
 AT_6 = ("fan_only", "6", False)
 OFF_AT_6 = ("off", "6", False)
 
@@ -266,11 +263,17 @@ async def _begin(
     raise AssertionError("no command")
 
 
+async def _connected(broker: FakeBroker) -> None:
+    async with asyncio.timeout(1):
+        while broker.last.closed or not broker.last.subscriptions:
+            await asyncio.sleep(0)
+
+
 async def _poll(hass: HomeAssistant, broker: FakeBroker, power: DPValue) -> None:
     """Poll the breezer, which answers that it is on or off."""
     broker.state[BREEZER] = (power, AT_SPEED_6)
     (entry,) = hass.config_entries.async_entries(DOMAIN)
-    await entry.runtime_data.async_refresh()
+    await entry.runtime_data.coordinator.async_refresh()
 
 
 async def _pid_interval_passes(hass: HomeAssistant) -> None:
@@ -308,7 +311,7 @@ async def _poll_with_the_old_value(hass: HomeAssistant, broker: FakeBroker) -> N
 @pytest.mark.parametrize(
     ("echo", "regime"),
     [
-        pytest.param(_report_on_our_on, HELD, id="our_command"),
+        pytest.param(_report_on_our_on, OFF_WITH_PID_HELD, id="our_command"),
         pytest.param(_report_on_the_apps_on, AT_6, id="command_of_the_app"),
         pytest.param(_poll_with_the_old_value, AT_6, id="poll"),
     ],
@@ -324,7 +327,7 @@ async def test_stale_on_after_turning_off(
     """A message that lags behind the breezer's answer neither starts PID nor ends it."""
     await _run_pid(hass)
     await _power(hass, ClimateService.TURN_OFF)
-    assert _regime(hass) == HELD
+    assert _regime(hass) == OFF_WITH_PID_HELD
     await _power(hass, ClimateService.TURN_ON)
     await _power(hass, ClimateService.TURN_OFF)
     commands = broker.last.request_ids("dpu")
@@ -335,7 +338,7 @@ async def test_stale_on_after_turning_off(
 
     broker.last.report(OFF, command_id=commands[-1])
     await _pid_interval_passes(hass)
-    assert _regime(hass) == HELD
+    assert _regime(hass) == OFF_WITH_PID_HELD
     assert broker.last.request_ids("dpu") == commands
 
 
@@ -345,7 +348,7 @@ async def test_turned_on_in_the_app(hass: HomeAssistant, broker: FakeBroker) -> 
     """The breezer leaves PID, even if its report comes after turning off here."""
     await _run_pid(hass)
     await _power(hass, ClimateService.TURN_OFF)
-    assert _regime(hass) == HELD
+    assert _regime(hass) == OFF_WITH_PID_HELD
 
     broker.last.answer(APP_COMMAND, ON)
     await _pid_interval_passes(hass)
@@ -399,7 +402,10 @@ def quick_reconnect(monkeypatch: pytest.MonkeyPatch) -> None:
 )
 @pytest.mark.parametrize(
     ("power", "regime"),
-    [pytest.param(OFF, HELD, id="obeyed"), pytest.param(ON, AT_6, id="stayed_on")],
+    [
+        pytest.param(OFF, OFF_WITH_PID_HELD, id="obeyed"),
+        pytest.param(ON, AT_6, id="stayed_on"),
+    ],
 )
 @LOCAL_PID
 @pytest.mark.usefixtures("short_replies", "quick_reconnect", "loaded_entry")
@@ -428,13 +434,7 @@ async def test_unconfirmed_off(
     assert broker.last.request_ids("dpu") == []
 
     await _power(hass, ClimateService.TURN_OFF)
-    assert _regime(hass) == HELD
-
-
-async def _connected(broker: FakeBroker) -> None:
-    async with asyncio.timeout(1):
-        while broker.last.closed or not broker.last.subscriptions:
-            await asyncio.sleep(0)
+    assert _regime(hass) == OFF_WITH_PID_HELD
 
 
 @LOCAL_PID
@@ -452,7 +452,7 @@ async def test_off_answered_without_the_new_value(
     broker.last.report(OFF, command_id=command)
     await _pid_interval_passes(hass)
 
-    assert _regime(hass) == HELD
+    assert _regime(hass) == OFF_WITH_PID_HELD
     assert broker.last.request_ids("dpu")[-1] == command
 
 
@@ -464,6 +464,8 @@ async def test_our_on_answered_after_its_timeout(
     """A late answer to Home Assistant's own command is not the app's."""
     await _run_pid(hass)
     await _power(hass, ClimateService.TURN_OFF)
+    # PID that cannot step leaves turning on to Home Assistant.
+    hass.states.async_set(PID_SENSOR, STATE_UNAVAILABLE)
     call, command = await _begin(hass, broker, ClimateService.TURN_ON)
     with pytest.raises(HomeAssistantError):
         await call
@@ -472,7 +474,7 @@ async def test_our_on_answered_after_its_timeout(
     broker.last.report(OFF)
     await hass.async_block_till_done()
 
-    assert _regime(hass) == HELD
+    assert _regime(hass) == OFF_WITH_PID_HELD
 
 
 @PID_MAY_TURN_OFF
@@ -494,7 +496,7 @@ async def test_turning_off_while_pid_turns_on(
     await call
     await _pid_interval_passes(hass)
 
-    assert _regime(hass) == HELD
+    assert _regime(hass) == OFF_WITH_PID_HELD
     assert broker.last.request_ids("dpu")[-1] == turn_off
 
 
@@ -506,6 +508,8 @@ async def test_turning_on_and_off_at_once(
     """The off waits for the answer to turning on, and has the last word."""
     await _run_pid(hass)
     await _power(hass, ClimateService.TURN_OFF)
+    # PID that cannot step leaves turning on to Home Assistant.
+    hass.states.async_set(PID_SENSOR, STATE_UNAVAILABLE)
     on_call, turn_on = await _begin(hass, broker, ClimateService.TURN_ON)
     off_call = asyncio.create_task(_power(hass, ClimateService.TURN_OFF))
     await asyncio.sleep(0)
@@ -516,7 +520,7 @@ async def test_turning_on_and_off_at_once(
     await asyncio.gather(on_call, off_call)
     await _pid_interval_passes(hass)
 
-    assert _regime(hass) == HELD
+    assert _regime(hass) == OFF_WITH_PID_HELD
 
 
 @LOCAL_PID
@@ -533,7 +537,7 @@ async def test_app_command_carried_out_before_our_off(
     await off_call
     await hass.async_block_till_done()
 
-    assert _regime(hass) == HELD
+    assert _regime(hass) == OFF_WITH_PID_HELD
 
 
 @pytest.mark.parametrize(

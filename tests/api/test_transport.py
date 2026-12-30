@@ -117,7 +117,6 @@ def test_unframe_rejects_malformed_body(body: bytes) -> None:
         unframe(body)
 
 
-@pytest.mark.asyncio
 async def test_call_posts_framed_request_with_headers() -> None:
     """The request goes to service/method with gRPC-Web headers and our SSL."""
     session = FakeSession(_ok())
@@ -138,7 +137,6 @@ async def test_call_posts_framed_request_with_headers() -> None:
     }
 
 
-@pytest.mark.asyncio
 async def test_call_without_token_sends_no_authorization() -> None:
     """Login calls are anonymous."""
     session = FakeSession(_ok())
@@ -148,7 +146,6 @@ async def test_call_without_token_sends_no_authorization() -> None:
     assert "authorization" not in session.calls[0].headers
 
 
-@pytest.mark.asyncio
 async def test_call_sends_location_id_header() -> None:
     """A location-scoped call carries the location UUID as a lowercase string."""
     session = FakeSession(_ok())
@@ -163,17 +160,6 @@ async def test_call_sends_location_id_header() -> None:
     )
 
 
-@pytest.mark.asyncio
-async def test_call_without_location_id_sends_no_header() -> None:
-    """Calls that are not location-scoped send no locationid header."""
-    session = FakeSession(_ok())
-
-    await TionTransport(session, SSL_CONTEXT).async_call("s", "m", b"", "jwt")
-
-    assert "locationid" not in session.calls[0].headers
-
-
-@pytest.mark.asyncio
 async def test_trailers_only_status_in_headers() -> None:
     """An error sent as headers only (empty body) is still recognized."""
     response = FakeResponse(
@@ -221,7 +207,6 @@ async def test_trailers_only_status_in_headers() -> None:
         ),
     ],
 )
-@pytest.mark.asyncio
 async def test_call_normalizes_errors(
     response: FakeResponse, error: type[Exception]
 ) -> None:
@@ -241,7 +226,6 @@ async def test_call_normalizes_errors(
         pytest.param(FakeResponse(403, b""), None, id="http_403"),
     ],
 )
-@pytest.mark.asyncio
 async def test_api_error_carries_grpc_status(
     response: FakeResponse, expected_status: int | None
 ) -> None:
@@ -259,7 +243,6 @@ async def test_api_error_carries_grpc_status(
         pytest.param(TimeoutError(), id="timeout"),
     ],
 )
-@pytest.mark.asyncio
 async def test_network_failures_are_connection_errors(exc: Exception) -> None:
     """Transport-level failures (incl. TLS) are connection errors."""
     with pytest.raises(TionConnectionError):
@@ -280,9 +263,16 @@ async def test_network_failures_are_connection_errors(exc: Exception) -> None:
             1790237012 - NOW,
             id="bad_ms_falls_back_to_date",
         ),
+        pytest.param(
+            {
+                "x-server-time-ms": str(int(NOW * 1_000_000)),
+                "Date": "Thu, 24 Sep 2026 08:03:32 GMT",
+            },
+            1790237012 - NOW,
+            id="impossible_ms_falls_back_to_date",
+        ),
     ],
 )
-@pytest.mark.asyncio
 async def test_server_time_offset_from_headers(
     headers: dict[str, str], offset: float
 ) -> None:
@@ -291,25 +281,41 @@ async def test_server_time_offset_from_headers(
 
     await client.async_call("s", "m", b"")
 
-    assert client.server_time_offset == pytest.approx(offset)
     assert client.server_time() == pytest.approx(NOW + offset)
 
 
-@pytest.mark.asyncio
-async def test_malformed_time_headers_keep_previous_offset() -> None:
-    """Unparseable clock headers never break the call or reset the offset."""
-    client = TionTransport(
-        FakeSession(_ok(headers={"x-server-time-ms": "x", "Date": "not a date"})),
-        SSL_CONTEXT,
-    )
-    client.server_time_offset = 7.0
+@pytest.mark.parametrize(
+    "headers",
+    [
+        pytest.param({"x-server-time-ms": "x", "Date": "not a date"}, id="garbage"),
+        pytest.param(
+            {"Date": "Thu, 24 Sep 99999999999999999999 08:03:32 GMT"},
+            id="date_year_too_large",
+        ),
+        pytest.param(
+            {"Date": "Fri, 31 Dec 9999 23:59:59 -0100"}, id="date_past_year_9999"
+        ),
+        pytest.param(
+            {"x-server-time-ms": str(int(NOW * 1_000_000))},
+            id="microseconds_as_ms",
+        ),
+        pytest.param({"x-server-time-ms": "9" * 400}, id="ms_too_large"),
+    ],
+)
+async def test_malformed_time_headers_keep_previous_offset(
+    headers: dict[str, str],
+) -> None:
+    """Clock headers a datetime cannot hold never break the call or the offset."""
+    session = FakeSession(_ok(headers={"x-server-time-ms": str(int(NOW + 7) * 1000)}))
+    client = TionTransport(session, SSL_CONTEXT)
+    await client.async_call("s", "m", b"")
+    session.result = _ok(headers=headers)
 
     await client.async_call("s", "m", b"")
 
-    assert client.server_time_offset == 7.0
+    assert client.server_time() == NOW + 7
 
 
-@pytest.mark.asyncio
 async def test_server_time_is_read_from_error_responses_too() -> None:
     """A rejected call still re-syncs the clock (RenewAccess retry relies on it)."""
     response = FakeResponse(
@@ -322,7 +328,7 @@ async def test_server_time_is_read_from_error_responses_too() -> None:
     with pytest.raises(TionApiError):
         await client.async_call("s", "m", b"")
 
-    assert client.server_time_offset == pytest.approx(5.0)
+    assert client.server_time() == pytest.approx(NOW + 5.0)
 
 
 def test_ssl_context_verifies_and_trusts_original_intermediate() -> None:

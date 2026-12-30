@@ -3,7 +3,7 @@
 [![HACS validation](https://github.com/vaproloff/tion_home_assistant/actions/workflows/hacs.yaml/badge.svg)](https://github.com/vaproloff/tion_home_assistant/actions/workflows/hacs.yaml)
 [![Hassfest](https://github.com/vaproloff/tion_home_assistant/actions/workflows/hassfest.yaml/badge.svg)](https://github.com/vaproloff/tion_home_assistant/actions/workflows/hassfest.yaml)
 ![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.11%2B-blue)
-![Version](https://img.shields.io/badge/version-2026.12.1-blue)
+![Version](https://img.shields.io/badge/version-2026.12.2-blue)
 ![HACS](https://img.shields.io/badge/HACS-Custom-orange)
 [![GitHub stars](https://img.shields.io/github/stars/vaproloff/tion_home_assistant?style=social)](https://github.com/vaproloff/tion_home_assistant/stargazers)
 
@@ -29,7 +29,7 @@ A custom Home Assistant integration for Tion Breezer O2/3S/4S, MagicAir and Modu
 - Держать CO2 по любому датчику Home Assistant локальным PID-регулятором (режим вентилятора «PID»).
 - Переключать пресеты скорости: ручные (фиксированная скорость) и PID (свои пределы скорости).
 - Управлять подогревом, подсветкой и звуковыми сигналами.
-- Напоминать о замене фильтров и сбрасывать счётчик после замены.
+- Показывать, когда пора заменить фильтры, и сбрасывать счётчик после замены.
 
 ## Поддерживаемые устройства
 
@@ -110,7 +110,7 @@ A custom Home Assistant integration for Tion Breezer O2/3S/4S, MagicAir and Modu
 | --- | --- |
 | Бризер | `climate` — включение, режим (вентиляция или нагрев), температура, режим вентилятора, забор воздуха, пресеты |
 | | `sensor` — температура входящего и исходящего потока, дни до замены фильтров |
-| | `binary_sensor` — фильтры требуют замены (и уведомление) |
+| | `binary_sensor` — фильтры требуют замены |
 | | `button` — сброс счётчика фильтров |
 | | `switch` — подогрев воздуха (если есть нагреватель), подсветка и звук (если модель поддерживает) |
 | | `number` — минимальная и максимальная скорость PID, целевой CO2 PID (только при настроенном PID) |
@@ -198,6 +198,33 @@ A custom Home Assistant integration for Tion Breezer O2/3S/4S, MagicAir and Modu
 - `Дифференциальный коэффициент PID` (`kd`) — реакция на быстрое изменение CO2. По умолчанию 0; датчики CO2 шумят, обычно лучше оставить 0.
 
 PID считает мощность 0–100 %, переводит её в скорость относительно максимальной скорости бризера и ограничивает пределами PID. Базовая мощность не даёт бризеру остановиться около цели; если CO2 ниже цели, отрицательное отклонение снижает мощность до минимума или до остановки вентилятора.
+
+## Напоминание о замене фильтров
+
+Когда бризеру нужны новые фильтры, его датчик `Фильтры требуют замены` (`binary_sensor`) переходит в состояние `on`. Напоминание приходит в момент, когда датчик включается. Чтобы получать его, создайте автоматизацию:
+
+```yaml
+alias: Напоминание о замене фильтров бризера
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.ваш_бризер_filter_needs_replacement
+    not_from:
+      - unavailable
+      - unknown
+    to: "on"
+actions:
+  - action: persistent_notification.create
+    data:
+      notification_id: "tion_filter_reminder_{{ trigger.entity_id }}"
+      title: Tion
+      message: "Пора заменить фильтры: {{ trigger.to_state.name }}."
+```
+
+Замените `entity_id` на свой: откройте `Настройки` -> `Устройства и службы` -> `Tion`, выберите бризер и его датчик `Фильтры требуют замены`, идентификатор объекта указан в настройках датчика. Чтобы напоминание приходило на телефон, вместо `persistent_notification.create` вызовите действие `notify.*` и уберите `notification_id`.
+
+`not_from` не даёт напоминанию повторяться после обрывов связи, но если фильтры потребуют замены, пока датчик недоступен, оно не придёт.
+
+После замены фильтров нажмите кнопку `Сбросить фильтры` на странице бризера в Home Assistant.
 
 ## Если что-то не работает
 

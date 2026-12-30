@@ -3,6 +3,7 @@
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import timedelta
+import logging
 from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -22,13 +23,14 @@ from homeassistant.const import CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
+from .common import reauth_flows, reauth_steps  # noqa: TID251
 from .fake_cloud import BREEZER_4S, FakeTionCloud, replace_device  # noqa: TID251
 
 
 @pytest.fixture
 def coordinator(init_integration: MockConfigEntry) -> TionCoordinator:
     """The coordinator of the loaded entry."""
-    return init_integration.runtime_data
+    return init_integration.runtime_data.coordinator
 
 
 @pytest.fixture
@@ -98,22 +100,26 @@ async def test_refresh_errors(
     assert coordinator.last_exception.translation_key == translation_key
 
 
-def _reauth_flows(hass: HomeAssistant) -> list[str]:
-    return [
-        flow["flow_id"]
-        for flow in hass.config_entries.flow.async_progress_by_handler(
-            DOMAIN, match_context={"source": SOURCE_REAUTH}
-        )
-    ]
+@pytest.mark.usefixtures("coordinator")
+async def test_refresh_cloud_error_carries_no_cloud_text(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    cloud: FakeTionCloud,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The log line of a failed refresh leaves out the cloud's own words."""
+    cloud.refresh_error = TionApiError("raw text")
 
+    await _tick(hass, freezer, 61)
 
-def _reauth_steps(hass: HomeAssistant) -> list[str]:
-    return [
-        flow["step_id"]
-        for flow in hass.config_entries.flow.async_progress_by_handler(
-            DOMAIN, match_context={"source": SOURCE_REAUTH}
-        )
-    ]
+    (line,) = (
+        message
+        for name, level, message in caplog.record_tuples
+        if name == "custom_components.tion.coordinator" and level == logging.ERROR
+    )
+    assert "raw text" not in line
+    # Home Assistant drops the final period of a translated message.
+    assert line.endswith("The Tion cloud returned an error")
 
 
 async def test_refresh_auth_error_asks_to_sign_in_and_keeps_refreshing(
@@ -130,7 +136,7 @@ async def test_refresh_auth_error_asks_to_sign_in_and_keeps_refreshing(
 
     assert isinstance(coordinator.last_exception, UpdateFailed)
     assert coordinator.last_exception.translation_key == "auth_failed"
-    assert len(_reauth_flows(hass)) == 1
+    assert len(reauth_flows(hass)) == 1
 
     await _tick(hass, freezer, 61)
 
@@ -150,7 +156,7 @@ async def test_refresh_success_resolves_reauth(
     await hass.async_block_till_done()
 
     assert coordinator.last_update_success
-    assert _reauth_flows(hass) == []
+    assert reauth_flows(hass) == []
 
 
 async def test_refresh_success_keeps_reauth_while_cloud_auth_error(
@@ -164,7 +170,7 @@ async def test_refresh_success_keeps_reauth_while_cloud_auth_error(
     await coordinator.async_refresh()
     await hass.async_block_till_done()
 
-    assert len(_reauth_flows(hass)) == 1
+    assert len(reauth_flows(hass)) == 1
 
 
 @pytest.mark.parametrize(
@@ -190,13 +196,13 @@ async def test_refresh_failure_with_auth_error_opens_and_closes_reauth(
 
     assert isinstance(coordinator.last_exception, UpdateFailed)
     assert coordinator.last_exception.translation_key == translation_key
-    assert _reauth_steps(hass) == [REAUTH_STEP_STALE]
+    assert reauth_steps(hass) == [REAUTH_STEP_STALE]
 
     cloud.auth_error = None
     await coordinator.async_refresh()
     await hass.async_block_till_done()
 
-    assert _reauth_flows(hass) == []
+    assert reauth_flows(hass) == []
 
 
 async def test_refresh_failure_without_auth_error_opens_nothing(
@@ -220,13 +226,13 @@ async def test_cloud_auth_error_opens_and_resolves_reauth(
     cloud.push(cloud.account)
     cloud.push(cloud.account)
     await hass.async_block_till_done()
-    assert len(_reauth_flows(hass)) == 1
+    assert len(reauth_flows(hass)) == 1
 
     cloud.auth_error = None
     cloud.push(cloud.account)
     await hass.async_block_till_done()
 
-    assert _reauth_flows(hass) == []
+    assert reauth_flows(hass) == []
 
 
 async def test_push_during_unload_does_not_open_reauth(
@@ -289,6 +295,48 @@ async def test_reconnect_within_grace(
     assert coordinator.channel_up
 
 
+def _channel_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [
+        message
+        for name, level, message in caplog.record_tuples
+        if name == "custom_components.tion.coordinator" and level == logging.INFO
+    ]
+
+
+@pytest.mark.usefixtures("coordinator")
+async def test_live_channel_outage_is_logged_once(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    cloud: FakeTionCloud,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An outage past the grace writes one line, its end another; a short one none."""
+    caplog.set_level(logging.INFO, logger="custom_components.tion.coordinator")
+    down = replace(cloud.account, connected=False)
+    up = replace(cloud.account, connected=True)
+    down_line = (
+        "The Tion live channel has been down for 60 seconds; devices are unavailable"
+    )
+
+    cloud.push(down)
+    await _tick(hass, freezer, 59)
+    cloud.push(up)
+    await _tick(hass, freezer, 60)
+    assert _channel_lines(caplog) == []
+
+    cloud.push(down)
+    await _tick(hass, freezer, 30)
+    cloud.push(down)
+    await _tick(hass, freezer, 31)
+    cloud.push(down)
+    await _tick(hass, freezer, 60)
+    assert _channel_lines(caplog) == [down_line]
+
+    cloud.push(up)
+    cloud.push(up)
+    assert _channel_lines(caplog) == [down_line, "The Tion live channel is back"]
+
+
 async def test_unload_cancels_grace(
     hass: HomeAssistant, init_integration: MockConfigEntry, cloud: FakeTionCloud
 ) -> None:
@@ -306,13 +354,13 @@ async def test_refusal_replaces_an_open_outage_form(
     cloud.auth_error = TionAuthStaleError("RenewAccess has been failing since 0")
     cloud.push(cloud.account)
     await hass.async_block_till_done()
-    assert _reauth_steps(hass) == [REAUTH_STEP_STALE]
+    assert reauth_steps(hass) == [REAUTH_STEP_STALE]
 
     cloud.auth_error = TionAuthError("RenewAccess rejected (1): nope")
     cloud.push(cloud.account)
     await hass.async_block_till_done()
 
-    assert _reauth_steps(hass) == ["reauth_confirm"]
+    assert reauth_steps(hass) == ["reauth_confirm"]
 
 
 @pytest.mark.usefixtures("coordinator")
@@ -323,15 +371,15 @@ async def test_streak_after_a_refusal_keeps_the_refusal_form(
     cloud.auth_error = TionAuthError("RenewAccess rejected (1): nope")
     cloud.push(cloud.account)
     await hass.async_block_till_done()
-    assert _reauth_steps(hass) == ["reauth_confirm"]
-    [flow_id] = _reauth_flows(hass)
+    assert reauth_steps(hass) == ["reauth_confirm"]
+    [flow_id] = reauth_flows(hass)
 
     cloud.auth_error = TionAuthStaleError("RenewAccess has been failing since 0")
     cloud.push(cloud.account)
     await hass.async_block_till_done()
 
-    assert _reauth_steps(hass) == ["reauth_confirm"]
-    assert _reauth_flows(hass) == [flow_id]
+    assert reauth_steps(hass) == ["reauth_confirm"]
+    assert reauth_flows(hass) == [flow_id]
 
 
 @pytest.mark.usefixtures("coordinator")
@@ -342,10 +390,10 @@ async def test_refusal_keeps_a_flow_the_user_is_working_through(
     cloud.auth_error = TionAuthStaleError("RenewAccess has been failing since 0")
     cloud.push(cloud.account)
     await hass.async_block_till_done()
-    assert _reauth_steps(hass) == [REAUTH_STEP_STALE]
-    [flow_id] = _reauth_flows(hass)
+    assert reauth_steps(hass) == [REAUTH_STEP_STALE]
+    [flow_id] = reauth_flows(hass)
     with (
-        patch("custom_components.tion.config_flow.async_create_auth", AsyncMock()),
+        patch("custom_components.tion.config_flow.async_create_login", AsyncMock()),
         patch("custom_components.tion.config_flow.async_register_captcha_view"),
     ):
         await hass.config_entries.flow.async_configure(flow_id, {CONF_PASSWORD: "pw"})

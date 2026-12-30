@@ -10,6 +10,7 @@ from custom_components.tion.api import (
     TionAuthError,
     TionCommandError,
     TionConnectionError,
+    TionDeviceNotFoundError,
     TionDeviceTimeoutError,
 )
 from custom_components.tion.api.datapoints import DPKind, DPValue
@@ -18,7 +19,7 @@ from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN, SwitchServi
 from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from .api.payloads import PROFILE_3S  # noqa: TID251
@@ -213,10 +214,10 @@ async def test_auto_mode_without_room_auto(hass: HomeAssistant) -> None:
         ),
         pytest.param(TionApiError("bad"), HomeAssistantError, "cloud_error", id="api"),
         pytest.param(
-            ValueError("out of range"),
-            ServiceValidationError,
-            "invalid_value",
-            id="invalid",
+            TionDeviceNotFoundError("gone"),
+            HomeAssistantError,
+            "device_not_found",
+            id="device_gone",
         ),
     ],
 )

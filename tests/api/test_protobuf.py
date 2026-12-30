@@ -144,7 +144,7 @@ def test_encode_int64_known_bytes(value: int, encoded: bytes) -> None:
 )
 def test_int64_roundtrip(value: int) -> None:
     """Signed values survive encode and decode."""
-    assert ProtoMessage.parse(encode_int64(2, value)).get_sint64(2) == value
+    assert ProtoMessage.parse(encode_int64(2, value)).get_int64(2) == value
 
 
 def test_float_known_bytes_and_roundtrip() -> None:

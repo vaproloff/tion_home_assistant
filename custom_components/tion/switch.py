@@ -12,6 +12,8 @@ from .api import Breezer, Station
 from .coordinator import TionConfigEntry, TionCoordinator
 from .entity import TionEntity, TionRoomAutoEntity, device_views
 
+PARALLEL_UPDATES = 0
+
 # Only MagicAir stations get the room auto mode switch, as before v4.
 AUTO_MODE_PRODUCTS = frozenset({"bs3xx_rf", "bs4xx_rf"})
 
@@ -66,7 +68,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Add the switches each device's model can set."""
-    coordinator = entry.runtime_data
+    coordinator = entry.runtime_data.coordinator
     entities: list[SwitchEntity] = []
     for device_view in device_views(coordinator):
         if isinstance(device_view, Breezer):

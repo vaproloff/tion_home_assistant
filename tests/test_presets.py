@@ -77,13 +77,12 @@ def test_baseline_storage_roundtrip(baseline: Baseline) -> None:
 @pytest.mark.parametrize(
     "data",
     [
-        pytest.param(None, id="none"),
         pytest.param({}, id="empty"),
         pytest.param({"type": "auto", "min_speed": 1, "max_speed": 3}, id="old_auto"),
         pytest.param({"type": "manual", "speed": "3", "is_on": True}, id="bad_speed"),
     ],
 )
-def test_baseline_from_storage_drops_unknown(data: dict[str, Any] | None) -> None:
+def test_baseline_from_storage_drops_unknown(data: dict[str, Any]) -> None:
     """Restore data of another shape is dropped instead of failing."""
     assert baseline_from_storage(data) is None
 
@@ -140,22 +139,3 @@ def test_deactivate_forgets_baseline() -> None:
 
     assert controller.preset_mode == PRESET_NONE
     assert controller.saved is None
-
-
-@pytest.mark.parametrize(
-    ("active", "expected_mode", "expected_saved"),
-    [
-        pytest.param("eco", "eco", SpeedBaseline(1), id="known"),
-        pytest.param("sleep", PRESET_NONE, None, id="unknown"),
-    ],
-)
-def test_restore(
-    active: str, expected_mode: str, expected_saved: Baseline | None
-) -> None:
-    """Restore rehydrates a known preset and ignores an unknown one."""
-    controller = _controller()
-
-    controller.restore(active, SpeedBaseline(1))
-
-    assert controller.preset_mode == expected_mode
-    assert controller.saved == expected_saved

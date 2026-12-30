@@ -178,7 +178,7 @@ class ProtoMessage:
         """Return the first value of a bool field."""
         return bool(self.get_int(field, int(default)))
 
-    def get_sint64(self, field: int, default: int = 0) -> int:
+    def get_int64(self, field: int, default: int = 0) -> int:
         """Return the first value of a signed int64 field."""
         value = self.get_int(field, default & _UINT64_MASK)
         return value - (1 << 64) if value & _INT64_SIGN else value

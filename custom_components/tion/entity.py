@@ -1,6 +1,7 @@
 """Base entity of the Tion integration."""
 
 from collections.abc import Awaitable, Callable, Iterator
+import logging
 from typing import Any
 
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -16,11 +17,17 @@ from .api import (
     TionAuthError,
     TionCommandError,
     TionConnectionError,
+    TionDeviceNotFoundError,
     TionDeviceTimeoutError,
+    TionRoomAutoUnavailableError,
+    TionSpeedLimitsError,
+    TionSpeedOutOfRangeError,
     view,
 )
 from .const import DOMAIN
 from .coordinator import TionCoordinator
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def device_views(coordinator: TionCoordinator) -> Iterator[Breezer | Station]:
@@ -28,6 +35,11 @@ def device_views(coordinator: TionCoordinator) -> Iterator[Breezer | Station]:
     for device in coordinator.data.devices():
         if (device_view := view(device)) is not None:
             yield device_view
+
+
+def unique_id(device_id: str, key: str | None) -> str:
+    """Return the unique_id of a device's entity; key None is its main entity."""
+    return f"{device_id}_{key}" if key is not None else device_id
 
 
 class TionEntity[ViewT: Breezer | Station](CoordinatorEntity[TionCoordinator]):
@@ -41,9 +53,7 @@ class TionEntity[ViewT: Breezer | Station](CoordinatorEntity[TionCoordinator]):
         """Bind the entity to a device; key None makes the device's main entity."""
         super().__init__(coordinator)
         self._view: ViewT = device_view
-        self._attr_unique_id = (
-            f"{device_view.id}_{key}" if key is not None else device_view.id
-        )
+        self._attr_unique_id = unique_id(device_view.id, key)
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, device_view.id)})
 
     @property
@@ -82,32 +92,25 @@ class TionEntity[ViewT: Breezer | Station](CoordinatorEntity[TionCoordinator]):
 
     async def async_set_room_auto(self, **changes: Any) -> None:
         """Change the auto mode of the device's room."""
-
-        def call() -> Awaitable[None]:
-            if (room := self.room) is None:
-                raise ValueError(f"{self.device_view.device.name} has no room")
-            return self.coordinator.cloud.async_set_auto_control(room.id, **changes)
-
-        await self._async_cloud_call(call)
+        if (room := self.room) is None:
+            raise self._device_error("no_room_auto")
+        await self._async_cloud_call(
+            lambda: self.coordinator.cloud.async_set_auto_control(room.id, **changes)
+        )
 
     async def _async_cloud_call(self, call: Callable[[], Awaitable[None]]) -> None:
         try:
             await call()
         except TionCommandError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="command_rejected",
-                translation_placeholders={
-                    "device": self.device_view.device.name,
-                    "message": err.message,
-                },
-            ) from err
+            _LOGGER.debug(
+                "Device %s rejected a command (code %s): %s",
+                self.device_view.id,
+                err.code,
+                err.message,
+            )
+            raise self._device_error("command_rejected") from err
         except TionDeviceTimeoutError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="device_not_responding",
-                translation_placeholders={"device": self.device_view.device.name},
-            ) from err
+            raise self._device_error("device_not_responding") from err
         except TionConnectionError as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="cloud_unavailable"
@@ -119,16 +122,26 @@ class TionEntity[ViewT: Breezer | Station](CoordinatorEntity[TionCoordinator]):
             ) from err
         except TionApiError as err:
             raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="cloud_error",
-                translation_placeholders={"message": str(err)},
+                translation_domain=DOMAIN, translation_key="cloud_error"
             ) from err
-        except ValueError as err:
+        except TionDeviceNotFoundError as err:
+            raise self._device_error("device_not_found") from err
+        except TionRoomAutoUnavailableError as err:
+            raise self._device_error("no_room_auto") from err
+        except TionSpeedOutOfRangeError as err:
+            raise self._device_error("speed_out_of_range") from err
+        except TionSpeedLimitsError as err:
             raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="invalid_value",
-                translation_placeholders={"message": str(err)},
+                translation_domain=DOMAIN, translation_key="speed_limits_invalid"
             ) from err
+
+    def _device_error(self, translation_key: str) -> HomeAssistantError:
+        """Return an error whose message names the device."""
+        return HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key=translation_key,
+            translation_placeholders={"device": self.device_view.device.name},
+        )
 
     def _latest_view(self) -> ViewT | None:
         device = self.coordinator.data.device(self._view.id)

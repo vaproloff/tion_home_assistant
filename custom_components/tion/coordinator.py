@@ -1,10 +1,11 @@
 """The Tion account snapshot, pushed by TionCloud and re-read periodically."""
 
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 import logging
 from typing import TYPE_CHECKING
 
-from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry, ConfigEntryState
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -17,57 +18,35 @@ from .api import (
     TionCloud,
     TionConnectionError,
 )
-from .const import (
-    DATA_START_FAILURES,
-    DISCONNECT_GRACE,
-    DOMAIN,
-    REAUTH_DATA_STALE,
-    REAUTH_STEP_STALE,
-    REFRESH_INTERVAL,
-)
+from .const import DOMAIN
+from .reauth import async_abort_reauth_flows, async_open_reauth
 
 if TYPE_CHECKING:
     from .pid_manager import TionPidManager
 
 _LOGGER = logging.getLogger(__name__)
 
-type TionConfigEntry = ConfigEntry[TionCoordinator]
+# v4 pushes no online/offline events: only re-reading the structure shows them.
+REFRESH_INTERVAL = timedelta(seconds=60)
+# Seconds entities stay available after the live channel drops.
+DISCONNECT_GRACE = 60
 
 
-@callback
-def async_abort_reauth_flows(
-    hass: HomeAssistant, entry: ConfigEntry, *, step_id: str | None = None
-) -> None:
-    """Abort the entry's open reauth flows, only those at step_id when given."""
-    for flow in hass.config_entries.flow.async_progress_by_handler(
-        DOMAIN,
-        match_context={"entry_id": entry.entry_id, "source": SOURCE_REAUTH},
-    ):
-        if step_id is None or flow["step_id"] == step_id:
-            hass.config_entries.flow.async_abort(flow["flow_id"])
+@dataclass(slots=True)
+class TionRuntimeData:
+    """What the platforms of one entry share."""
+
+    coordinator: TionCoordinator
+    pid: TionPidManager
 
 
-@callback
-def async_open_reauth(hass: HomeAssistant, entry: ConfigEntry, *, stale: bool) -> None:
-    """Open the sign-in form for the reason; a refusal replaces an outage form."""
-    if not stale:
-        # A flow past the first form is the user's work in progress.
-        async_abort_reauth_flows(hass, entry, step_id=REAUTH_STEP_STALE)
-    entry.async_start_reauth(hass, data={REAUTH_DATA_STALE: True} if stale else None)
-
-
-@callback
-def async_forget_failed_starts(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Drop the entry's failed-start record; return whether there was one."""
-    return hass.data.get(DATA_START_FAILURES, {}).pop(entry.entry_id, None) is not None
+type TionConfigEntry = ConfigEntry[TionRuntimeData]
 
 
 class TionCoordinator(DataUpdateCoordinator[TionAccount]):
     """Shares the account snapshot of one Tion cloud with the entities."""
 
     config_entry: TionConfigEntry
-    # Set by async_setup_entry right after the coordinator.
-    pid: TionPidManager
 
     def __init__(
         self, hass: HomeAssistant, config_entry: TionConfigEntry, cloud: TionCloud
@@ -105,7 +84,9 @@ class TionCoordinator(DataUpdateCoordinator[TionAccount]):
         self.data = self.cloud.account
         if self.cloud.connected:
             self._cancel_grace()
-            self.channel_up = True
+            if not self.channel_up:
+                self.channel_up = True
+                _LOGGER.info("The Tion live channel is back")
         elif self.channel_up and self._unsub_grace is None:
             self._unsub_grace = async_call_later(
                 self.hass, DISCONNECT_GRACE, self._grace_expired
@@ -148,6 +129,10 @@ class TionCoordinator(DataUpdateCoordinator[TionAccount]):
     def _grace_expired(self, _now: datetime) -> None:
         self._unsub_grace = None
         self.channel_up = False
+        _LOGGER.info(
+            "The Tion live channel has been down for %s seconds; devices are unavailable",
+            DISCONNECT_GRACE,
+        )
         self.async_update_listeners()
 
     @callback
@@ -173,9 +158,7 @@ class TionCoordinator(DataUpdateCoordinator[TionAccount]):
         except TionApiError as err:
             self._async_sync_reauth()
             raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="cloud_error",
-                translation_placeholders={"message": str(err)},
+                translation_domain=DOMAIN, translation_key="cloud_error"
             ) from err
         self._async_sync_reauth()
         return self.cloud.account

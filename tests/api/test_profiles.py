@@ -1,6 +1,5 @@
 """Tests for the device profile catalog."""
 
-from pathlib import Path
 from uuid import UUID
 
 import pytest
@@ -18,16 +17,6 @@ from custom_components.tion.api.protobuf import (
     encode_string,
     encode_varint,
 )
-
-# A real GetDeviceProfiles response (stage 3D recording): the device schema
-# Tion serves to every account, without personal data.
-FIXTURE = Path(__file__).parent / "fixtures" / "device_profiles.bin"
-
-
-@pytest.fixture(scope="module")
-def profiles() -> dict[UUID, DeviceProfile]:
-    """Decode the recorded catalog once."""
-    return decode_profiles(FIXTURE.read_bytes())
 
 
 def _by_product(profiles: dict[UUID, DeviceProfile], product_id: str) -> DeviceProfile:

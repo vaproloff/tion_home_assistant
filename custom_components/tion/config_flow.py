@@ -1,13 +1,23 @@
-"""Adds config flow (UI flow) for Tion component."""
+"""Config and options flows of the Tion integration."""
 
 from collections.abc import Awaitable, Callable, Mapping
 import hashlib
 import logging
+import math
 from typing import TYPE_CHECKING, Any
 
 import probatio
 from propcache.api import cached_property
 
+from homeassistant.components.climate import (
+    PRESET_ACTIVITY,
+    PRESET_AWAY,
+    PRESET_BOOST,
+    PRESET_COMFORT,
+    PRESET_ECO,
+    PRESET_HOME,
+    PRESET_SLEEP,
+)
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import (
     SOURCE_REAUTH,
@@ -27,17 +37,17 @@ from homeassistant.const import (
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 
-from .api.auth import (
-    LOGIN_ERROR_CODE_EXPIRED,
-    LOGIN_ERROR_PASSWORD_NOT_SET,
-    TionAuth,
+from .api import (
+    Breezer,
+    TionAccount,
+    TionConnectionError,
+    TionDeviceKey,
+    TionLogin,
     TionLoginError,
+    TionLoginReason,
     TionTokens,
+    view,
 )
-from .api.device_key import TionDeviceKey
-from .api.exceptions import TionConnectionError
-from .api.model import TionAccount
-from .api.views import Breezer, view
 from .captcha_view import (
     CAPTCHA_STEP_ID,
     async_register_captcha_view,
@@ -45,12 +55,9 @@ from .captcha_view import (
     parse_captcha_base_url,
 )
 from .const import (
-    CONF_BREEZER_GUID,
-    CONF_CAPTCHA_BASE_URL,
     CONF_CAPTCHA_TOKEN,
     CONF_CO2_SENSOR_ENTITY_ID,
     CONF_DEVICE_KEY,
-    CONF_DEVICE_KEY_ID,
     CONF_PID_BASE_OUTPUT,
     CONF_PID_BREEZERS,
     CONF_PID_ENABLED,
@@ -72,21 +79,42 @@ from .const import (
     DEFAULT_PID_KI,
     DEFAULT_PID_KP,
     DEFAULT_PID_MIN_SPEED,
-    DOCS_CAPTCHA_URL,
     DOMAIN,
-    PID_INTERVAL_RANGE,
     REAUTH_DATA_STALE,
     REAUTH_STEP_STALE,
-    SUPPORTED_PRESETS,
     TionPresetType,
 )
-from .coordinator import TionConfigEntry, async_forget_failed_starts
-from .pid_manager import breezer_speed_max, is_pid_set_up
-from .session import async_create_auth
+from .coordinator import TionConfigEntry
+from .options import (
+    ManualPresetOptions,
+    PidOptions,
+    PidPresetOptions,
+    breezer_pid,
+    is_pid_set_up,
+    with_entry,
+)
+from .pid_manager import breezer_speed_max
+from .reauth import async_forget_failed_starts
+from .session import async_create_login
 
 _LOGGER = logging.getLogger(__name__)
 
+CONF_BREEZER_ID = "breezer_id"
 CONF_PRESET_NAME = "preset_name"
+CONF_CAPTCHA_BASE_URL = "captcha_base_url"
+CONF_DEVICE_KEY_ID = "device_key_id"
+
+DOCS_CAPTCHA_URL = "https://github.com/vaproloff/tion_home_assistant/blob/master/docs/captcha-localhost.md"
+PID_INTERVAL_RANGE = (10, 600)
+SUPPORTED_PRESETS: tuple[str, ...] = (
+    PRESET_ECO,
+    PRESET_AWAY,
+    PRESET_BOOST,
+    PRESET_COMFORT,
+    PRESET_SLEEP,
+    PRESET_ACTIVITY,
+    PRESET_HOME,
+)
 
 # PID settings the number entities edit while the options flow may be open.
 PID_ENTITY_SETTINGS = (CONF_PID_MIN_SPEED, CONF_PID_MAX_SPEED, CONF_PID_TARGET_CO2)
@@ -111,15 +139,15 @@ class TionConfigFlow(ConfigFlow, domain=DOMAIN):
     """Tion config flow."""
 
     VERSION = 1
-    _reauth_step: str = "reauth_confirm"
 
     def __init__(self) -> None:
         """Initialize the flow."""
         self._email = ""
         self._password = ""
         self._captcha_base_url: str | None = None
-        self._auth: TionAuth | None = None
+        self._login: TionLogin | None = None
         self._login_error: str | None = None
+        self._reauth_step = "reauth_confirm"
 
     @staticmethod
     @callback
@@ -223,8 +251,10 @@ class TionConfigFlow(ConfigFlow, domain=DOMAIN):
         # An external step may only end with external_step_done, so a failure
         # is carried back to the credentials form instead of shown here.
         password, self._password = self._password, ""
+        if TYPE_CHECKING:
+            assert self._login is not None
         try:
-            await self._require_auth().async_get_confirmation_code(
+            await self._login.async_get_confirmation_code(
                 self._email, password, user_input[CONF_CAPTCHA_TOKEN]
             )
         except TionLoginError as err:
@@ -244,18 +274,21 @@ class TionConfigFlow(ConfigFlow, domain=DOMAIN):
         """Ask for the code from the e-mail and finish the login."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            auth = self._require_auth()
+            login = self._login
+            if TYPE_CHECKING:
+                assert login is not None
             try:
-                await auth.async_check_confirmation_code(user_input[CONF_CODE])
-                tokens = await auth.async_get_token()
+                await login.async_check_confirmation_code(user_input[CONF_CODE])
+                tokens = await login.async_get_token()
             except TionLoginError as err:
-                if err.reason == LOGIN_ERROR_PASSWORD_NOT_SET:
-                    return self.async_abort(reason=LOGIN_ERROR_PASSWORD_NOT_SET)
-                if err.reason == LOGIN_ERROR_CODE_EXPIRED:
+                if err.reason == TionLoginReason.PASSWORD_NOT_SET:
+                    return self.async_abort(reason=TionLoginReason.PASSWORD_NOT_SET)
+                if err.reason == TionLoginReason.CODE_EXPIRED:
                     self._login_error = err.reason
                     if self.source == SOURCE_REAUTH:
                         return await self._async_reauth_form()
                     return await self.async_step_user()
+                # The login reasons are the form's error keys.
                 errors["base"] = err.reason
             except TionConnectionError:
                 errors["base"] = "cannot_connect"
@@ -263,7 +296,7 @@ class TionConfigFlow(ConfigFlow, domain=DOMAIN):
                 _LOGGER.exception("Unexpected error finishing the Tion login")
                 errors["base"] = "unknown"
             else:
-                return self._finish_login(auth.device_key, tokens)
+                return self._finish_login(login.device_key, tokens)
 
         return self.async_show_form(
             step_id="code",
@@ -308,13 +341,8 @@ class TionConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def _async_start_login(self, password: str) -> ConfigFlowResult:
         self._password = password
-        self._auth = await async_create_auth(self.hass, TionDeviceKey.generate())
+        self._login = await async_create_login(self.hass, TionDeviceKey.generate())
         return await self.async_step_captcha()
-
-    def _require_auth(self) -> TionAuth:
-        if self._auth is None:
-            raise RuntimeError("The credentials step creates the session first")
-        return self._auth
 
     def _pop_login_error(self) -> dict[str, str]:
         error, self._login_error = self._login_error, None
@@ -343,6 +371,63 @@ class TionConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_create_entry(title=self._email, data=data)
 
 
+def _breezer_label(breezer: Breezer) -> str:
+    """Return the name a breezer is shown with."""
+    return breezer.device.name or breezer.id
+
+
+def _speed_selector(max_speed: int, *, min_speed: int) -> selector.NumberSelector:
+    """Return a slider of fan speeds from min_speed to max_speed."""
+    return selector.NumberSelector(
+        selector.NumberSelectorConfig(
+            min=min_speed,
+            max=max_speed,
+            step=1,
+            mode=selector.NumberSelectorMode.SLIDER,
+        )
+    )
+
+
+def _coefficient_selector() -> selector.NumberSelector:
+    """Return a box for a PID gain."""
+    return selector.NumberSelector(
+        selector.NumberSelectorConfig(
+            min=0,
+            step=0.001,
+            mode=selector.NumberSelectorMode.BOX,
+        )
+    )
+
+
+def _preset_name_schema(
+    names: list[str], mode: selector.SelectSelectorMode
+) -> probatio.Schema:
+    """Return the schema that picks one of the preset names."""
+    return probatio.Schema(
+        {
+            probatio.Required(CONF_PRESET_NAME): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=names,
+                    mode=mode,
+                    translation_key="preset_name_selector",
+                )
+            ),
+        }
+    )
+
+
+def _non_finite_errors(user_input: Mapping[str, Any]) -> dict[str, str]:
+    """Return an error for each number of the input that is inf or nan.
+
+    NumberSelector returns a float; nan passes any bounds, inf those without a max.
+    """
+    return {
+        key: "not_finite"
+        for key, value in user_input.items()
+        if isinstance(value, float) and not math.isfinite(value)
+    }
+
+
 class TionOptionsFlow(OptionsFlowWithReload):
     """Tion options flow: local PID and speed presets per breezer."""
 
@@ -350,15 +435,27 @@ class TionOptionsFlow(OptionsFlowWithReload):
 
     def __init__(self) -> None:
         """Initialize Tion options flow."""
-        self._breezer_guid: str | None = None
+        self._breezer_id: str | None = None
         self._preset_name: str | None = None
         self._preset_type: str | None = None
         self._pid_removed: set[str] = set()
 
     @cached_property
+    def _opened_options(self) -> Mapping[str, Any]:
+        """Return the options the draft is copied from."""
+        return self.config_entry.options
+
+    @cached_property
     def _options(self) -> dict[str, Any]:
         """Return the draft of the options, saved when the flow finishes."""
-        return dict(self.config_entry.options)
+        return dict(self._opened_options)
+
+    @property
+    def _chosen_breezer_id(self) -> str:
+        """Return the breezer the menus work on: a step chooses it before them."""
+        if TYPE_CHECKING:
+            assert self._breezer_id is not None
+        return self._breezer_id
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -404,7 +501,7 @@ class TionOptionsFlow(OptionsFlowWithReload):
         if not breezers:
             return self.async_abort(reason="no_breezers")
         if len(breezers) == 1:
-            self._breezer_guid = breezers[0].id
+            self._breezer_id = breezers[0].id
             return await menu_step()
         return await choice_step()
 
@@ -413,7 +510,7 @@ class TionOptionsFlow(OptionsFlowWithReload):
     ) -> ConfigFlowResult:
         """Select the breezer to set up local PID for."""
         if user_input is not None:
-            self._breezer_guid = user_input[CONF_BREEZER_GUID]
+            self._breezer_id = user_input[CONF_BREEZER_ID]
             return await self.async_step_local_pid_menu()
 
         return self.async_show_form(
@@ -424,22 +521,23 @@ class TionOptionsFlow(OptionsFlowWithReload):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Offer the local PID actions the breezer can take."""
-        if TYPE_CHECKING:
-            assert self._breezer_guid is not None
-        menu_options = ["breezer"]
+        pid = self._chosen_pid
+        menu_options = ["pid_settings"]
         sensor = "—"
-        if self._pid_configured(self._breezer_guid):
+        if is_pid_set_up(pid):
             menu_options.append("pid_remove")
-            sensor = self._pid_options(self._breezer_guid)[CONF_CO2_SENSOR_ENTITY_ID]
-            if state := self.hass.states.get(sensor):
-                sensor = state.name
+            sensor_id = pid[CONF_CO2_SENSOR_ENTITY_ID]
+            if TYPE_CHECKING:
+                assert sensor_id is not None
+            state = self.hass.states.get(sensor_id)
+            sensor = state.name if state else sensor_id
         menu_options.append("init")
 
         return self.async_show_menu(
             step_id="local_pid_menu",
             menu_options=menu_options,
             description_placeholders={
-                "breezer": self._breezer_name(self._breezer_guid),
+                "breezer": self._chosen_breezer_label,
                 "sensor": sensor,
             },
         )
@@ -448,33 +546,25 @@ class TionOptionsFlow(OptionsFlowWithReload):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Remove local PID from the breezer."""
-        if TYPE_CHECKING:
-            assert self._breezer_guid is not None
-        pid_breezers = dict(self._options.get(CONF_PID_BREEZERS, {}))
-        pid_breezers.pop(self._breezer_guid, None)
-        self._pid_removed.add(self._breezer_guid)
-
-        if pid_breezers:
-            self._options[CONF_PID_BREEZERS] = pid_breezers
-        else:
-            self._options.pop(CONF_PID_BREEZERS, None)
-
+        breezer_id = self._chosen_breezer_id
+        self._options = with_entry(self._options, CONF_PID_BREEZERS, breezer_id, None)
+        self._pid_removed.add(breezer_id)
         return await self.async_step_local_pid_menu()
 
-    async def async_step_breezer(
+    async def async_step_pid_settings(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Manage local PID options for a breezer."""
         errors: dict[str, str] = {}
 
-        if user_input is not None and self._breezer_guid is not None:
+        if user_input is not None:
+            errors = _non_finite_errors(user_input)
             co2_sensor_entity_id = user_input.get(CONF_CO2_SENSOR_ENTITY_ID)
             if user_input[CONF_PID_ENABLED] and not co2_sensor_entity_id:
                 errors[CONF_CO2_SENSOR_ENTITY_ID] = "required"
-            else:
-                pid_breezers = dict(self._options.get(CONF_PID_BREEZERS, {}))
-                pid_breezers[self._breezer_guid] = {
-                    **pid_breezers.get(self._breezer_guid, {}),
+            if not errors:
+                pid: PidOptions = {
+                    **self._chosen_pid,
                     CONF_PID_ENABLED: user_input[CONF_PID_ENABLED],
                     CONF_CO2_SENSOR_ENTITY_ID: co2_sensor_entity_id,
                     CONF_PID_INTERVAL: int(user_input[CONF_PID_INTERVAL]),
@@ -483,12 +573,13 @@ class TionOptionsFlow(OptionsFlowWithReload):
                     CONF_PID_KI: float(user_input[CONF_PID_KI]),
                     CONF_PID_KD: float(user_input[CONF_PID_KD]),
                 }
-                self._options[CONF_PID_BREEZERS] = pid_breezers
-
+                self._options = with_entry(
+                    self._options, CONF_PID_BREEZERS, self._chosen_breezer_id, pid
+                )
                 return await self.async_step_local_pid_menu()
 
         return self.async_show_form(
-            step_id="breezer",
+            step_id="pid_settings",
             data_schema=self._pid_schema(),
             errors=errors,
         )
@@ -498,7 +589,7 @@ class TionOptionsFlow(OptionsFlowWithReload):
     ) -> ConfigFlowResult:
         """Select the breezer whose presets to change."""
         if user_input is not None:
-            self._breezer_guid = user_input[CONF_BREEZER_GUID]
+            self._breezer_id = user_input[CONF_BREEZER_ID]
             return await self.async_step_presets_menu()
 
         return self.async_show_form(
@@ -509,13 +600,11 @@ class TionOptionsFlow(OptionsFlowWithReload):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Offer the preset actions the breezer can take."""
-        if TYPE_CHECKING:
-            assert self._breezer_guid is not None
-        configured = self._breezer_presets(self._breezer_guid)
+        presets = self._breezer_presets()
         menu_options = []
         if self._available_preset_names():
             menu_options.append("preset_add")
-        if configured:
+        if presets:
             menu_options += ["preset_edit", "preset_remove"]
         menu_options.append("init")
 
@@ -523,8 +612,8 @@ class TionOptionsFlow(OptionsFlowWithReload):
             step_id="presets_menu",
             menu_options=menu_options,
             description_placeholders={
-                "breezer": self._breezer_name(self._breezer_guid),
-                "count": str(len(configured)),
+                "breezer": self._chosen_breezer_label,
+                "count": str(len(presets)),
             },
         )
 
@@ -537,21 +626,12 @@ class TionOptionsFlow(OptionsFlowWithReload):
             self._preset_type = user_input[CONF_PRESET_TYPE]
             return await self.async_step_preset_config()
 
-        available = self._available_preset_names()
-        if not available:
-            return await self.async_step_presets_menu()
-
         return self.async_show_form(
             step_id="preset_add",
-            data_schema=probatio.Schema(
+            data_schema=_preset_name_schema(
+                self._available_preset_names(), selector.SelectSelectorMode.DROPDOWN
+            ).extend(
                 {
-                    probatio.Required(CONF_PRESET_NAME): selector.SelectSelector(
-                        selector.SelectSelectorConfig(
-                            options=available,
-                            mode=selector.SelectSelectorMode.DROPDOWN,
-                            translation_key="preset_name_selector",
-                        )
-                    ),
                     probatio.Required(
                         CONF_PRESET_TYPE, default=TionPresetType.MANUAL.value
                     ): selector.SelectSelector(
@@ -569,15 +649,19 @@ class TionOptionsFlow(OptionsFlowWithReload):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Configure the speed(s) for the selected preset and type."""
+        name = self._preset_name
+        if TYPE_CHECKING:
+            assert name is not None
         errors: dict[str, str] = {}
 
-        if user_input is not None:
+        if user_input is not None and not (errors := _non_finite_errors(user_input)):
             if self._preset_type == TionPresetType.MANUAL:
                 self._store_preset(
+                    name,
                     {
                         CONF_PRESET_TYPE: TionPresetType.MANUAL.value,
                         CONF_PRESET_SPEED: int(user_input[CONF_PRESET_SPEED]),
-                    }
+                    },
                 )
                 return await self.async_step_presets_menu()
 
@@ -587,56 +671,48 @@ class TionOptionsFlow(OptionsFlowWithReload):
                 errors["base"] = "min_above_max"
             else:
                 self._store_preset(
+                    name,
                     {
                         CONF_PRESET_TYPE: TionPresetType.LOCAL_PID.value,
                         CONF_PRESET_MIN_SPEED: min_speed,
                         CONF_PRESET_MAX_SPEED: max_speed,
-                    }
+                    },
                 )
                 return await self.async_step_presets_menu()
 
         return self.async_show_form(
             step_id="preset_config",
-            data_schema=self._preset_schema(),
-            description_placeholders={"preset_name": self._preset_name or ""},
+            data_schema=self._preset_schema(name),
+            description_placeholders={"preset_name": name},
             errors=errors,
         )
 
-    def _store_preset(self, preset: dict[str, Any]) -> None:
-        """Persist a configured preset for the current breezer."""
-        presets = dict(self._options.get(CONF_PRESETS, {}))
-        breezer_presets = dict(presets.get(self._breezer_guid, {}))
-        breezer_presets[self._preset_name] = preset
-        presets[self._breezer_guid] = breezer_presets
-        self._options[CONF_PRESETS] = presets
-        self._preset_name = None
-        self._preset_type = None
+    def _store_preset(
+        self, name: str, preset: ManualPresetOptions | PidPresetOptions
+    ) -> None:
+        """Put the preset into the breezer's draft presets."""
+        self._options = with_entry(
+            self._options,
+            CONF_PRESETS,
+            self._chosen_breezer_id,
+            {**self._stored_presets(), name: preset},
+        )
 
     async def async_step_preset_edit(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Select an existing preset to edit."""
-        configured = self._breezer_presets(self._breezer_guid)
-        if not configured:
-            return await self.async_step_presets_menu()
-
+        presets = self._breezer_presets()
         if user_input is not None:
-            self._preset_name = user_input[CONF_PRESET_NAME]
-            self._preset_type = configured[self._preset_name][CONF_PRESET_TYPE]
+            name = user_input[CONF_PRESET_NAME]
+            self._preset_name = name
+            self._preset_type = presets[name][CONF_PRESET_TYPE]
             return await self.async_step_preset_config()
 
         return self.async_show_form(
             step_id="preset_edit",
-            data_schema=probatio.Schema(
-                {
-                    probatio.Required(CONF_PRESET_NAME): selector.SelectSelector(
-                        selector.SelectSelectorConfig(
-                            options=list(configured),
-                            mode=selector.SelectSelectorMode.LIST,
-                            translation_key="preset_name_selector",
-                        )
-                    ),
-                }
+            data_schema=_preset_name_schema(
+                list(presets), selector.SelectSelectorMode.LIST
             ),
         )
 
@@ -644,73 +720,73 @@ class TionOptionsFlow(OptionsFlowWithReload):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Remove a preset from the breezer."""
-        configured = self._breezer_presets(self._breezer_guid)
-        if not configured:
-            return await self.async_step_presets_menu()
-
         if user_input is not None:
-            presets = dict(self._options.get(CONF_PRESETS, {}))
-            breezer_presets = dict(presets.get(self._breezer_guid, {}))
-            breezer_presets.pop(user_input[CONF_PRESET_NAME], None)
-
-            if breezer_presets:
-                presets[self._breezer_guid] = breezer_presets
-            else:
-                presets.pop(self._breezer_guid, None)
-
-            if presets:
-                self._options[CONF_PRESETS] = presets
-            else:
-                self._options.pop(CONF_PRESETS, None)
-
+            removed = user_input[CONF_PRESET_NAME]
+            self._options = with_entry(
+                self._options,
+                CONF_PRESETS,
+                self._chosen_breezer_id,
+                {
+                    name: preset
+                    for name, preset in self._stored_presets().items()
+                    if name != removed
+                },
+            )
             return await self.async_step_presets_menu()
 
         return self.async_show_form(
             step_id="preset_remove",
-            data_schema=probatio.Schema(
-                {
-                    probatio.Required(CONF_PRESET_NAME): selector.SelectSelector(
-                        selector.SelectSelectorConfig(
-                            options=list(configured),
-                            mode=selector.SelectSelectorMode.LIST,
-                            translation_key="preset_name_selector",
-                        )
-                    ),
-                }
+            data_schema=_preset_name_schema(
+                list(self._breezer_presets()), selector.SelectSelectorMode.LIST
             ),
         )
 
     def _available_preset_names(self) -> list[str]:
-        """Return the supported preset names the breezer has not taken."""
-        configured = self._breezer_presets(self._breezer_guid)
-        return [name for name in SUPPORTED_PRESETS if name not in configured]
+        """Return the supported preset names no stored preset of the breezer has."""
+        presets = self._stored_presets()
+        return [name for name in SUPPORTED_PRESETS if name not in presets]
 
-    def _breezer_presets(self, breezer_guid: str | None) -> dict[str, Any]:
-        """Return a breezer's stored presets of the types this version offers."""
-        if breezer_guid is None:
-            return {}
-        presets = self._options.get(CONF_PRESETS, {}).get(breezer_guid, {})
+    def _stored_presets(self) -> dict[str, Mapping[str, Any]]:
+        """Return the draft presets of the chosen breezer, of every type."""
+        stored = self._options.get(CONF_PRESETS, {})
+        presets: dict[str, Mapping[str, Any]] = stored.get(self._chosen_breezer_id, {})
+        return presets
+
+    def _breezer_presets(self) -> dict[str, Mapping[str, Any]]:
+        """Return the draft presets of the chosen breezer this version offers."""
         return {
             name: preset
-            for name, preset in presets.items()
+            for name, preset in self._stored_presets().items()
             if preset.get(CONF_PRESET_TYPE) in tuple(TionPresetType)
         }
 
     def _preset_types(self) -> list[str]:
         """Return the preset types for the breezer: PID ones need PID set up."""
         types = [TionPresetType.MANUAL.value]
-        if self._pid_configured(self._breezer_guid):
+        if is_pid_set_up(self._chosen_pid):
             types.append(TionPresetType.LOCAL_PID.value)
         return types
 
-    def _pid_configured(self, breezer_guid: str | None) -> bool:
-        """Return whether the draft sets up local PID for the breezer."""
-        return breezer_guid is not None and is_pid_set_up(
-            self._pid_options(breezer_guid)
-        )
+    @property
+    def _chosen_pid(self) -> PidOptions:
+        """Return the draft's local PID settings of the chosen breezer."""
+        return breezer_pid(self._options, self._chosen_breezer_id)
+
+    @property
+    def _chosen_breezer_label(self) -> str:
+        """Return the chosen breezer's name, its ID once the account lost it."""
+        breezer_id = self._chosen_breezer_id
+        for breezer in self._breezers():
+            if breezer.id == breezer_id:
+                return _breezer_label(breezer)
+        return breezer_id
 
     def _options_to_save(self) -> dict[str, Any]:
-        """Return the draft with the PID settings entities changed meanwhile."""
+        """Return the draft with what was changed meanwhile in the live options.
+
+        That is the PID settings entities and, unless picked in the form, a
+        renamed CO2 sensor. A PID removed in this session takes neither.
+        """
         draft = self._options.get(CONF_PID_BREEZERS)
         if not draft:
             return self._options
@@ -720,9 +796,15 @@ class TionOptionsFlow(OptionsFlowWithReload):
             live = (
                 {} if breezer_id in self._pid_removed else current.get(breezer_id, {})
             )
+            taken = [*PID_ENTITY_SETTINGS]
+            opened = breezer_pid(self._opened_options, breezer_id)
+            if pid_options.get(CONF_CO2_SENSOR_ENTITY_ID) == opened.get(
+                CONF_CO2_SENSOR_ENTITY_ID
+            ):
+                taken.append(CONF_CO2_SENSOR_ENTITY_ID)
             pid_breezers[breezer_id] = {
                 **pid_options,
-                **{key: live[key] for key in PID_ENTITY_SETTINGS if key in live},
+                **{key: live[key] for key in taken if key in live},
             }
         return {**self._options, CONF_PID_BREEZERS: pid_breezers}
 
@@ -731,7 +813,7 @@ class TionOptionsFlow(OptionsFlowWithReload):
         """Return the account of the config entry, an empty one until it is loaded."""
         if self.config_entry.state is not ConfigEntryState.LOADED:
             return TionAccount()
-        return self.config_entry.runtime_data.data
+        return self.config_entry.runtime_data.coordinator.data
 
     def _breezers(self) -> list[Breezer]:
         """Return the breezers of the loaded config entry."""
@@ -741,17 +823,10 @@ class TionOptionsFlow(OptionsFlowWithReload):
             if isinstance(device_view := view(device), Breezer)
         ]
 
-    def _breezer_max_speed(self, breezer_guid: str) -> int:
-        """Return the top speed a preset of the breezer may have."""
-        return breezer_speed_max(self._account, breezer_guid)
-
-    def _preset_schema(self) -> probatio.Schema:
+    def _preset_schema(self, name: str) -> probatio.Schema:
         """Return the config schema for the current preset type."""
-        if TYPE_CHECKING:
-            assert self._breezer_guid is not None
-        presets = self._breezer_presets(self._breezer_guid)
-        preset = presets.get(self._preset_name, {}) if self._preset_name else {}
-        max_speed = self._breezer_max_speed(self._breezer_guid)
+        preset = self._breezer_presets().get(name, {})
+        max_speed = breezer_speed_max(self._account, self._chosen_breezer_id)
 
         if self._preset_type == TionPresetType.MANUAL:
             return probatio.Schema(
@@ -759,14 +834,7 @@ class TionOptionsFlow(OptionsFlowWithReload):
                     probatio.Required(
                         CONF_PRESET_SPEED,
                         default=preset.get(CONF_PRESET_SPEED, 1),
-                    ): selector.NumberSelector(
-                        selector.NumberSelectorConfig(
-                            min=1,
-                            max=max_speed,
-                            step=1,
-                            mode=selector.NumberSelectorMode.SLIDER,
-                        )
-                    ),
+                    ): _speed_selector(max_speed, min_speed=1),
                 }
             )
 
@@ -775,25 +843,11 @@ class TionOptionsFlow(OptionsFlowWithReload):
                 probatio.Required(
                     CONF_PRESET_MIN_SPEED,
                     default=preset.get(CONF_PRESET_MIN_SPEED, DEFAULT_PID_MIN_SPEED),
-                ): selector.NumberSelector(
-                    selector.NumberSelectorConfig(
-                        min=0,
-                        max=max_speed,
-                        step=1,
-                        mode=selector.NumberSelectorMode.SLIDER,
-                    )
-                ),
+                ): _speed_selector(max_speed, min_speed=0),
                 probatio.Required(
                     CONF_PRESET_MAX_SPEED,
                     default=preset.get(CONF_PRESET_MAX_SPEED, max_speed),
-                ): selector.NumberSelector(
-                    selector.NumberSelectorConfig(
-                        min=0,
-                        max=max_speed,
-                        step=1,
-                        mode=selector.NumberSelectorMode.SLIDER,
-                    )
-                ),
+                ): _speed_selector(max_speed, min_speed=0),
             }
         )
 
@@ -801,42 +855,24 @@ class TionOptionsFlow(OptionsFlowWithReload):
         """Return the schema that selects one of the account's breezers."""
         return probatio.Schema(
             {
-                probatio.Required(CONF_BREEZER_GUID): selector.SelectSelector(
+                probatio.Required(CONF_BREEZER_ID): selector.SelectSelector(
                     selector.SelectSelectorConfig(
-                        options=self._breezer_options(),
+                        options=[
+                            selector.SelectOptionDict(
+                                value=breezer.id, label=_breezer_label(breezer)
+                            )
+                            for breezer in self._breezers()
+                        ],
                         mode=selector.SelectSelectorMode.DROPDOWN,
                     )
                 )
             }
         )
 
-    def _breezer_name(self, breezer_guid: str) -> str:
-        """Return the name a breezer is shown with."""
-        for breezer in self._breezers():
-            if breezer.id == breezer_guid:
-                return breezer.device.name or breezer.id
-        return breezer_guid
-
-    def _breezer_options(self) -> list[selector.SelectOptionDict]:
-        """Return selectable breezers for the config entry."""
-        return [
-            selector.SelectOptionDict(
-                value=breezer.id, label=breezer.device.name or breezer.id
-            )
-            for breezer in self._breezers()
-        ]
-
-    def _pid_options(self, breezer_guid: str) -> dict[str, Any]:
-        """Return stored PID options for a breezer."""
-        return self._options.get(CONF_PID_BREEZERS, {}).get(breezer_guid, {})
-
     def _pid_schema(self) -> probatio.Schema:
         """Return breezer PID options schema."""
-        pid_options = (
-            self._pid_options(self._breezer_guid) if self._breezer_guid else {}
-        )
-
-        co2_sensor_entity_id = pid_options.get(CONF_CO2_SENSOR_ENTITY_ID)
+        pid = self._chosen_pid
+        co2_sensor_entity_id = pid.get(CONF_CO2_SENSOR_ENTITY_ID)
         co2_sensor_key = (
             probatio.Optional(CONF_CO2_SENSOR_ENTITY_ID, default=co2_sensor_entity_id)
             if co2_sensor_entity_id
@@ -847,9 +883,7 @@ class TionOptionsFlow(OptionsFlowWithReload):
             {
                 probatio.Required(
                     CONF_PID_ENABLED,
-                    default=pid_options.get(
-                        CONF_PID_ENABLED, bool(co2_sensor_entity_id)
-                    ),
+                    default=pid.get(CONF_PID_ENABLED, bool(co2_sensor_entity_id)),
                 ): bool,
                 co2_sensor_key: selector.EntitySelector(
                     selector.EntitySelectorConfig(
@@ -859,7 +893,7 @@ class TionOptionsFlow(OptionsFlowWithReload):
                 ),
                 probatio.Required(
                     CONF_PID_INTERVAL,
-                    default=pid_options.get(CONF_PID_INTERVAL, DEFAULT_PID_INTERVAL),
+                    default=pid.get(CONF_PID_INTERVAL, DEFAULT_PID_INTERVAL),
                 ): selector.NumberSelector(
                     selector.NumberSelectorConfig(
                         min=PID_INTERVAL_RANGE[0],
@@ -871,9 +905,7 @@ class TionOptionsFlow(OptionsFlowWithReload):
                 ),
                 probatio.Required(
                     CONF_PID_BASE_OUTPUT,
-                    default=pid_options.get(
-                        CONF_PID_BASE_OUTPUT, DEFAULT_PID_BASE_OUTPUT
-                    ),
+                    default=pid.get(CONF_PID_BASE_OUTPUT, DEFAULT_PID_BASE_OUTPUT),
                 ): selector.NumberSelector(
                     selector.NumberSelectorConfig(
                         min=0,
@@ -883,31 +915,13 @@ class TionOptionsFlow(OptionsFlowWithReload):
                     )
                 ),
                 probatio.Required(
-                    CONF_PID_KP, default=pid_options.get(CONF_PID_KP, DEFAULT_PID_KP)
-                ): selector.NumberSelector(
-                    selector.NumberSelectorConfig(
-                        min=0,
-                        step=0.001,
-                        mode=selector.NumberSelectorMode.BOX,
-                    )
-                ),
+                    CONF_PID_KP, default=pid.get(CONF_PID_KP, DEFAULT_PID_KP)
+                ): _coefficient_selector(),
                 probatio.Required(
-                    CONF_PID_KI, default=pid_options.get(CONF_PID_KI, DEFAULT_PID_KI)
-                ): selector.NumberSelector(
-                    selector.NumberSelectorConfig(
-                        min=0,
-                        step=0.001,
-                        mode=selector.NumberSelectorMode.BOX,
-                    )
-                ),
+                    CONF_PID_KI, default=pid.get(CONF_PID_KI, DEFAULT_PID_KI)
+                ): _coefficient_selector(),
                 probatio.Required(
-                    CONF_PID_KD, default=pid_options.get(CONF_PID_KD, DEFAULT_PID_KD)
-                ): selector.NumberSelector(
-                    selector.NumberSelectorConfig(
-                        min=0,
-                        step=0.001,
-                        mode=selector.NumberSelectorMode.BOX,
-                    )
-                ),
+                    CONF_PID_KD, default=pid.get(CONF_PID_KD, DEFAULT_PID_KD)
+                ): _coefficient_selector(),
             }
         )

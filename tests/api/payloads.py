@@ -1,5 +1,6 @@
 """Builders for synthetic Tion v4 payloads, following the recovered schema."""
 
+from pathlib import Path
 from uuid import UUID
 
 from custom_components.tion.api.datapoints import DPValue, encode_dp_value
@@ -10,6 +11,10 @@ from custom_components.tion.api.protobuf import (
     encode_string,
     encode_varint,
 )
+
+# A real GetDeviceProfiles response (stage 3D recording): the device schema
+# Tion serves to every account, without personal data.
+PROFILES_FILE = Path(__file__).parent / "fixtures" / "device_profiles.bin"
 
 PROFILE_4S = UUID("01a0cd78-0d3e-78b5-a357-a0b7d1c7af0b")
 PROFILE_3S = UUID("01a08a70-2cf0-7cc6-b310-47107991203a")
@@ -23,6 +28,9 @@ LOCATION_ID = UUID("0199aaaa-0000-7000-8000-000000000001")
 ROOM_ID = UUID("0199aaaa-0000-7000-8000-000000000002")
 USER_ID = UUID("0199aaaa-0000-7000-8000-0000000000ff")
 LEGACY_USER = UUID("00000000-0000-0000-0000-000000000001")
+
+ACCESS_TTL = 900
+REFRESH_TTL = 30 * 24 * 3600
 
 
 def _wrapped_string(field: int, value: str) -> bytes:
@@ -130,9 +138,36 @@ def structure_response(*locations: bytes, wstoken: str = "ws-token") -> bytes:
     return encode_bytes(1, payload + encode_string(2, wstoken))
 
 
-def error_response(code: int, message: str) -> bytes:
-    """Encode a {Success = 1 | Err = 2} response carrying Err."""
-    return encode_bytes(2, encode_varint(1, code) + encode_string(2, message))
+def error_response(code: int, message: str, *, field: int = 2) -> bytes:
+    """Encode a response carrying a {Code = 1; Message = 2} error at field."""
+    return encode_bytes(field, encode_varint(1, code) + encode_string(2, message))
+
+
+def timestamp(seconds: float) -> bytes:
+    """Encode a google.protobuf.Timestamp."""
+    whole = int(seconds)
+    return encode_varint(1, whole) + encode_varint(
+        2, round((seconds - whole) * 1_000_000_000)
+    )
+
+
+def token_response(
+    access: str,
+    access_expires_at: float,
+    *,
+    renew: str | None = None,
+    refresh_expires_at: float | None = None,
+) -> bytes:
+    """Encode a GetTokenResponse or RenewAccessResponse carrying a Token.
+
+    A renewal may leave out the renew session token and its window.
+    """
+    token = encode_string(1, access) + encode_bytes(3, timestamp(access_expires_at))
+    if refresh_expires_at is not None:
+        token += encode_bytes(4, timestamp(refresh_expires_at))
+    if renew is not None:
+        token += encode_string(5, renew)
+    return encode_bytes(1, token)
 
 
 def state_report(device_id: str, *values: DPValue, command_id: int = 0) -> bytes:
@@ -178,11 +213,7 @@ def auto_control_changed(
     """Encode an app.events.AutoControlChanged event; params only with all limits."""
     payload = b""
     if occurred_at is not None:
-        seconds = int(occurred_at)
-        stamp = encode_varint(1, seconds) + encode_varint(
-            2, round((occurred_at - seconds) * 1_000_000_000)
-        )
-        meta = encode_bytes(1, stamp) + encode_varint(3, 1)
+        meta = encode_bytes(1, timestamp(occurred_at)) + encode_varint(3, 1)
         payload += encode_bytes(1, encode_bytes(1, meta))
     payload += _wrapped_guid(2, room_id) + encode_varint(3, int(enabled))
     if speed_min is not None and speed_max is not None and co2_target is not None:

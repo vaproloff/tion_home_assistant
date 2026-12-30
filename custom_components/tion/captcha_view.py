@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import UnknownFlow
 from homeassistant.helpers.config_entry_oauth2_flow import HEADER_FRONTEND_BASE
 from homeassistant.helpers.http import current_request
+from homeassistant.util.hass_dict import HassKey
 
 from .const import CONF_CAPTCHA_TOKEN, DOMAIN
 
@@ -20,7 +21,7 @@ CAPTCHA_SITEKEY = "ysc1_1957yv82UnvMkTSRqfnjpTYhNHo8TUSsbhbHdZCrb4b4a76f"
 CAPTCHA_STEP_ID = "captcha"
 MAX_TOKEN_LENGTH = 4096
 _TEMPLATE_PATH = Path(__file__).parent / "captcha.html"
-_DATA_VIEW_REGISTERED = f"{DOMAIN}_captcha_view_registered"
+_DATA_VIEW_REGISTERED: HassKey[bool] = HassKey(f"{DOMAIN}_captcha_view_registered")
 
 
 def captcha_url(flow_id: str) -> str:
@@ -45,6 +46,7 @@ def parse_captcha_base_url(value: str | None) -> str | None:
         or parts.fragment
     ):
         raise ValueError(value)
+    # urlsplit checks the port only when it is read.
     _ = parts.port
     return f"{parts.scheme}://{parts.netloc}"
 

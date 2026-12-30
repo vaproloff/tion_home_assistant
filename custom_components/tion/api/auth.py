@@ -1,8 +1,9 @@
-"""Tion v4 account session: login chain, token renewal and persistence."""
+"""Tion v4 account: the login chain and the session that renews its tokens."""
 
 import asyncio
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 import hashlib
 import logging
 import re
@@ -25,6 +26,8 @@ from .exceptions import (
     TionAuthStaleError,
     TionConnectionError,
     TionError,
+    TionLoginError,
+    TionLoginReason,
 )
 from .protobuf import ProtoMessage, encode_bytes, encode_string, encode_varint
 from .transport import GRPC_FAILED_PRECONDITION, TionTransport
@@ -46,28 +49,22 @@ VERIFIER_LENGTH = 20
 _VERIFIER_ALPHABET = string.ascii_letters + string.digits
 _UINT32_MAX = 0xFFFFFFFF
 
-LOGIN_ERROR_INVALID_AUTH = "invalid_auth"
-LOGIN_ERROR_INVALID_CAPTCHA = "invalid_captcha"
-LOGIN_ERROR_INVALID_CODE = "invalid_code"
-LOGIN_ERROR_CODE_EXPIRED = "code_expired"
-LOGIN_ERROR_PASSWORD_NOT_SET = "password_not_set"
-
 # GetConfirmationCodeResponse.Error.ErrorCode
 _GET_CODE_ERRORS = {
-    2: LOGIN_ERROR_INVALID_CAPTCHA,  # CaptchaIsInvalid
-    3: LOGIN_ERROR_INVALID_AUTH,  # PasswordIsInvalid
-    4: LOGIN_ERROR_INVALID_AUTH,  # EmailIsInvalid
-    5: LOGIN_ERROR_INVALID_AUTH,  # AccessDenied
+    2: TionLoginReason.INVALID_CAPTCHA,  # CaptchaIsInvalid
+    3: TionLoginReason.INVALID_AUTH,  # PasswordIsInvalid
+    4: TionLoginReason.INVALID_AUTH,  # EmailIsInvalid
+    5: TionLoginReason.INVALID_AUTH,  # AccessDenied
 }
 # CheckConfirmationCodeResponse.Error.ErrorCode
 _CHECK_CODE_ERRORS = {
-    2: LOGIN_ERROR_INVALID_CODE,  # ConfirmationCodeIsInvalid
-    3: LOGIN_ERROR_CODE_EXPIRED,  # EmailTokenIsExpired
-    6: LOGIN_ERROR_INVALID_AUTH,  # AccountNotExists
+    2: TionLoginReason.INVALID_CODE,  # ConfirmationCodeIsInvalid
+    3: TionLoginReason.CODE_EXPIRED,  # EmailTokenIsExpired
+    6: TionLoginReason.INVALID_AUTH,  # AccountNotExists
 }
 # GetTokenResponse.Error.ErrorCode
 _GET_TOKEN_ERRORS = {
-    2: LOGIN_ERROR_CODE_EXPIRED,  # LoginTokenIsExpired
+    2: TionLoginReason.CODE_EXPIRED,  # LoginTokenIsExpired
 }
 # RenewAccessResponse.Error.ErrorCode
 _RENEW_INVALID_DEVICE_PROOF = 2
@@ -79,15 +76,6 @@ _RENEW_TERMINAL_ERRORS = frozenset(
         4,  # RenewTokenError
     }
 )
-
-
-class TionLoginError(TionAuthError):
-    """A login step was rejected; reason is a config flow error key."""
-
-    def __init__(self, reason: str, message: str = "") -> None:
-        """Initialize with a config flow error key."""
-        super().__init__(f"{reason}: {message}" if message else reason)
-        self.reason = reason
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,25 +165,22 @@ def _error(raw: ProtoMessage) -> tuple[int, str]:
     return raw.get_int(1), raw.get_str(2)
 
 
-class TionAuth:
-    """Owns the Tion v4 account session and every AccountService call."""
+async def _async_call(
+    transport: TionTransport, method: str, payload: bytes, token: str | None = None
+) -> ProtoMessage:
+    """Call an AccountService method and decode its response."""
+    return ProtoMessage.parse(
+        await transport.async_call(SVC_ACCOUNT, method, payload, token)
+    )
 
-    def __init__(
-        self,
-        transport: TionTransport,
-        device_key: TionDeviceKey,
-        tokens: TionTokens | None = None,
-    ) -> None:
-        """Initialize the session."""
+
+class TionLogin:
+    """Signs in to a Tion v4 account and registers the device key."""
+
+    def __init__(self, transport: TionTransport, device_key: TionDeviceKey) -> None:
+        """Initialize the login."""
         self._transport = transport
         self._device_key = device_key
-        self._tokens = tokens
-        self._listeners: list[Callable[[TionTokens], None]] = []
-        self._renew_lock = asyncio.Lock()
-        self._renew_error: TionAuthError | None = None
-        self._renew_retry_at = 0.0
-        self._stale_error: TionAuthStaleError | None = None
-        self._renew_failing_since: float | None = None
         self._email_token: bytes | None = None
         self._email_verifier: str | None = None
         self._login_token: bytes | None = None
@@ -203,35 +188,8 @@ class TionAuth:
 
     @property
     def device_key(self) -> TionDeviceKey:
-        """Return the device key this session is bound to."""
+        """Return the device key this login registers."""
         return self._device_key
-
-    @property
-    def tokens(self) -> TionTokens | None:
-        """Return the current tokens, if logged in."""
-        return self._tokens
-
-    @property
-    def access_token(self) -> str | None:
-        """Return the current access token, if logged in."""
-        return self._tokens.access_token if self._tokens else None
-
-    @property
-    def renew_error(self) -> TionAuthError | None:
-        """Return the remembered RenewAccess refusal or failure streak, if any."""
-        return self._renew_error or self._stale_error
-
-    @property
-    def renew_failing_since(self) -> float | None:
-        """Return the server time of the first failure of the current streak."""
-        return self._renew_failing_since
-
-    def add_update_listener(
-        self, listener: Callable[[TionTokens], None]
-    ) -> Callable[[], None]:
-        """Call listener with new tokens after login or renewal."""
-        self._listeners.append(listener)
-        return lambda: self._listeners.remove(listener)
 
     async def async_get_confirmation_code(
         self, email: str, password: str, captcha_token: str
@@ -239,7 +197,8 @@ class TionAuth:
         """Step 1: send the e-mail code; keep the signed EmailToken."""
         self._email_token = self._login_token = self._login_verifier = None
         self._email_verifier = _verifier()
-        response = await self._async_call(
+        response = await _async_call(
+            self._transport,
             "GetConfirmationCode",
             b"".join(
                 [
@@ -263,9 +222,10 @@ class TionAuth:
             raise RuntimeError("async_get_confirmation_code must succeed first")
         digits = re.sub(r"\D", "", code)
         if not digits or int(digits) > _UINT32_MAX:
-            raise TionLoginError(LOGIN_ERROR_INVALID_CODE, "code is not a number")
+            raise TionLoginError(TionLoginReason.INVALID_CODE, "code is not a number")
         login_verifier = _verifier()
-        response = await self._async_call(
+        response = await _async_call(
+            self._transport,
             "CheckConfirmationCode",
             b"".join(
                 [
@@ -280,7 +240,7 @@ class TionAuth:
         if err := response.get_message(3):
             raise self._login_error(_CHECK_CODE_ERRORS, *_error(err))
         if response.has(1):
-            raise TionLoginError(LOGIN_ERROR_PASSWORD_NOT_SET)
+            raise TionLoginError(TionLoginReason.PASSWORD_NOT_SET)
         if not response.has(2):
             raise TionApiError("CheckConfirmationCode: empty response")
         self._login_token = response.get_bytes(2)
@@ -290,7 +250,8 @@ class TionAuth:
         """Step 3: register the device key and get the session tokens."""
         if self._login_token is None or self._login_verifier is None:
             raise RuntimeError("async_check_confirmation_code must succeed first")
-        response = await self._async_call(
+        response = await _async_call(
+            self._transport,
             "GetToken",
             b"".join(
                 [
@@ -312,8 +273,56 @@ class TionAuth:
         tokens = _parse_tokens(raw, None)
         self._email_token = self._email_verifier = None
         self._login_token = self._login_verifier = None
-        self._set_tokens(tokens)
         return tokens
+
+    @staticmethod
+    def _login_error(
+        reasons: Mapping[int, TionLoginReason], code: int, message: str
+    ) -> TionLoginError | TionApiError:
+        _LOGGER.debug("Login step rejected (%s): %s", code, message)
+        if (reason := reasons.get(code)) is not None:
+            return TionLoginError(reason, message)
+        return TionApiError(f"Login rejected ({code}): {message}")
+
+
+class TionAuth:
+    """A logged-in Tion v4 session: renews its tokens and reports them."""
+
+    def __init__(
+        self, transport: TionTransport, device_key: TionDeviceKey, tokens: TionTokens
+    ) -> None:
+        """Initialize the session."""
+        self._transport = transport
+        self._device_key = device_key
+        self._tokens = tokens
+        self._listeners: list[Callable[[TionTokens], None]] = []
+        self._renew_lock = asyncio.Lock()
+        self._renew_error: TionAuthError | None = None
+        self._renew_retry_at = 0.0
+        self._stale_error: TionAuthStaleError | None = None
+        self._renew_failing_since: float | None = None
+
+    @property
+    def device_key(self) -> TionDeviceKey:
+        """Return the device key this session is bound to."""
+        return self._device_key
+
+    @property
+    def tokens(self) -> TionTokens:
+        """Return the current tokens."""
+        return self._tokens
+
+    @property
+    def renew_error(self) -> TionAuthError | None:
+        """Return the remembered RenewAccess refusal or failure streak, if any."""
+        return self._renew_error or self._stale_error
+
+    def add_update_listener(
+        self, listener: Callable[[TionTokens], None]
+    ) -> Callable[[], None]:
+        """Call listener with new tokens after a renewal."""
+        self._listeners.append(listener)
+        return lambda: self._listeners.remove(listener)
 
     async def async_ensure_valid(self) -> str:
         """Return a valid access token, renewing it when close to expiry."""
@@ -321,31 +330,27 @@ class TionAuth:
             async with self._renew_lock:
                 if self._needs_renewal():
                     await self._async_renew()
-        return self._require_tokens().access_token
+        return self._tokens.access_token
 
     async def async_renew_access(self) -> TionTokens:
         """Renew the access token now."""
         async with self._renew_lock:
             return await self._async_renew()
 
-    def _require_tokens(self) -> TionTokens:
-        if self._tokens is None:
-            raise TionAuthError("Not logged in")
-        return self._tokens
-
     def _needs_renewal(self) -> bool:
-        tokens = self._require_tokens()
         return (
-            tokens.access_expires_at - self._transport.server_time() < RENEW_THRESHOLD
+            self._tokens.access_expires_at - self._transport.server_time()
+            < RENEW_THRESHOLD
         )
 
     async def _async_renew(self) -> TionTokens:
-        tokens = self._require_tokens()
+        tokens = self._tokens
         if (
             self._renew_error is not None
             and self._transport.server_time() < self._renew_retry_at
         ):
-            raise self._renew_error
+            # Each raise of the same object would add its frames to the traceback.
+            raise self._renew_error.with_traceback(None)
         try:
             renewed = await self._async_renew_once(tokens)
         except TionError as err:
@@ -376,9 +381,10 @@ class TionAuth:
         if (err := response.get_message(2)) is None:
             raise TionApiError("RenewAccess: empty response")
         code, message = _error(err)
-        _LOGGER.debug("RenewAccess rejected (%s): %s", code, message)
         if code in _RENEW_TERMINAL_ERRORS:
+            _LOGGER.debug("RenewAccess rejected (%s): %s", code, message)
             raise TionAuthError(f"RenewAccess rejected ({code}): {message}")
+        _LOGGER.debug("RenewAccess failed (%s): %s", code, message)
         raise TionApiError(f"RenewAccess failed ({code}): {message}")
 
     def _note_renew_failure(self, err: TionError) -> None:
@@ -393,9 +399,10 @@ class TionAuth:
             self._stale_error is None
             and now - self._renew_failing_since >= RENEW_STALE_AFTER
         ):
+            since = datetime.fromtimestamp(self._renew_failing_since, UTC)
             self._stale_error = TionAuthStaleError(
-                f"RenewAccess has been failing since {self._renew_failing_since:.0f}: "
-                f"{err}"
+                "RenewAccess has been failing since "
+                f"{since.isoformat(timespec='seconds')}: {err}"
             )
 
     async def _async_call_renew(self, tokens: TionTokens) -> ProtoMessage:
@@ -419,8 +426,8 @@ class TionAuth:
             ]
         )
         try:
-            return await self._async_call(
-                "RenewAccess", payload, token=tokens.access_token
+            return await _async_call(
+                self._transport, "RenewAccess", payload, token=tokens.access_token
             )
         except TionAuthError as err:
             # The session verdict lives in the response body, not in a 401.
@@ -439,19 +446,3 @@ class TionAuth:
         self._tokens = tokens
         for listener in list(self._listeners):
             listener(tokens)
-
-    async def _async_call(
-        self, method: str, payload: bytes, token: str | None = None
-    ) -> ProtoMessage:
-        return ProtoMessage.parse(
-            await self._transport.async_call(SVC_ACCOUNT, method, payload, token)
-        )
-
-    @staticmethod
-    def _login_error(
-        reasons: Mapping[int, str], code: int, message: str
-    ) -> TionLoginError | TionApiError:
-        _LOGGER.debug("Login step rejected (%s): %s", code, message)
-        if (reason := reasons.get(code)) is not None:
-            return TionLoginError(reason, message)
-        return TionApiError(f"Login rejected ({code}): {message}")

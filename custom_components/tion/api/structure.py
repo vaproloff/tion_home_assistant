@@ -61,7 +61,7 @@ def decode_structure(
 
 def _wrapped(message: ProtoMessage, field: int) -> ProtoMessage:
     """Return a {Value = 1} wrapper message, empty if absent."""
-    return message.get_message(field) or ProtoMessage.parse(b"")
+    return message.get_message(field) or ProtoMessage({})
 
 
 def _wrapped_guid(message: ProtoMessage, field: int) -> UUID | None:
@@ -106,7 +106,7 @@ def _decode_device(
     message: ProtoMessage, profiles: Mapping[UUID, DeviceProfile]
 ) -> Device:
     profile_id = _wrapped_guid(message, 11)
-    model = _wrapped(message, 3).get_sint64(1)
+    model = _wrapped(message, 3).get_int64(1)
     submodel = _wrapped(message, 4).get_int(1)
     parent = message.get_message(20)
     return Device(
@@ -118,8 +118,8 @@ def _decode_device(
         parent_id=parent.get_str(1) if parent is not None else None,
         is_online=message.get_bool(15),
         is_gateway=message.get_bool(23),
-        firmware=_wrapped(message, 5).get_sint64(1),
-        hardware=_wrapped(message, 6).get_sint64(1),
+        firmware=_wrapped(message, 5).get_int64(1),
+        hardware=_wrapped(message, 6).get_int64(1),
         macs=_macs(message),
         is_cloud_stub=_wrapped_guid(message, 7) in _CLOUD_STUB_CREATORS,
         profile_id=profile_id,

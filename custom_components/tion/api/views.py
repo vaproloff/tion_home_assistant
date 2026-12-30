@@ -4,17 +4,18 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
-from .datapoints import DPKind, DPValue
+from .datapoints import DPKind, DPRaw, DPValue
+from .exceptions import TionSpeedOutOfRangeError
 from .model import Device
 from .profiles import DPSpec, DPType
 
 FILTER_RESOURCE_SECONDS = 15_552_000  # 180 days, the filter life of every breezer
 TARGET_TEMPERATURE_RANGE = (0.0, 30.0)
 
-BREEZER_PRODUCTS = frozenset({"b4s_ble", "br3s_rf", "o2_rf"})
-STATION_PRODUCTS = frozenset({"bs3xx_rf", "bs4xx_rf", "thco2_rf"})
-# Used only when the breezer does not report fan_speed_maxavail.
+# Breezer models and their top speed, for a breezer that does not report one.
 _SPEED_MAX_FALLBACK = {"b4s_ble": 6, "br3s_rf": 6, "o2_rf": 4}
+BREEZER_PRODUCTS = frozenset(_SPEED_MAX_FALLBACK)
+STATION_PRODUCTS = frozenset({"bs3xx_rf", "bs4xx_rf", "thco2_rf"})
 
 _CLIMATIC_HEATER_INSTALLED = 0
 _CLIMATIC_FILTER_REPLACE = 2
@@ -91,27 +92,36 @@ class _DeviceView:
     def _spec(self, code: str) -> DPSpec | None:
         return self._profile.by_code(code)
 
-    def _raw(self, code: str) -> Any:
+    def _raw(self, code: str) -> DPRaw | None:
         if (spec := self._spec(code)) is None:
             return None
         value = self.device.dps.get(spec.dp_id)
         return value.value if value is not None else None
 
-    def _number(self, code: str) -> float | None:
+    def _int(self, code: str) -> int | None:
+        raw = self._raw(code)
+        return raw if isinstance(raw, int) else None
+
+    def _float(self, code: str) -> float | None:
         spec = self._spec(code)
-        if spec is None or (raw := self._raw(code)) is None:
+        if spec is None or not isinstance(raw := self._raw(code), int | float):
             return None
         return raw / 10**spec.scale if spec.scale else raw
 
-    def _switch(self, code: str) -> bool | None:
+    def _bool(self, code: str) -> bool | None:
         raw = self._raw(code)
         return bool(raw) if raw is not None else None
 
     def _flag(self, code: str, bit: int) -> bool | None:
-        raw = self._raw(code)
+        raw = self._int(code)
         return bool(raw >> bit & 1) if raw is not None else None
 
-    def _command(self, changes: dict[str, Any]) -> DeviceCommand:
+    def command(self, **changes: Any) -> DeviceCommand:
+        """Build a command from property values and commands, e.g. filter_reset=True.
+
+        Raises ValueError for anything the model cannot take, and its subclass
+        TionSpeedOutOfRangeError for a speed the breezer cannot run at now.
+        """
         if not changes:
             raise ValueError("No changes to send")
         values = tuple(self._encode(name, value) for name, value in changes.items())
@@ -169,24 +179,24 @@ class Breezer(_DeviceView):
     @property
     def is_on(self) -> bool | None:
         """Return True if the breezer is on."""
-        return self._switch("on_off")
+        return self._bool("on_off")
 
     @property
     def speed(self) -> int | None:
         """Return the fan speed level."""
-        return self._raw("fan_speed_level")
+        return self._int("fan_speed_level")
 
     @property
-    def speed_max(self) -> int | None:
-        """Return the highest fan speed level of this breezer."""
-        if reported := self._raw("fan_speed_maxavail"):
+    def speed_max(self) -> int:
+        """Return the highest fan speed level: the reported one, else the model's."""
+        if reported := self._int("fan_speed_maxavail"):
             return reported
-        return _SPEED_MAX_FALLBACK.get(self.device.product_id)
+        return _SPEED_MAX_FALLBACK[self.device.product_id]
 
     @property
     def target_temperature(self) -> float | None:
         """Return the target outlet temperature, °C."""
-        return self._number("target_temperature")
+        return self._float("target_temperature")
 
     @property
     def target_temperature_range(self) -> tuple[float, float]:
@@ -196,12 +206,12 @@ class Breezer(_DeviceView):
     @property
     def temperature_outdoor(self) -> float | None:
         """Return the temperature of the intake (outdoor) air, °C."""
-        return self._number("temp_outdoor")
+        return self._float("temp_outdoor")
 
     @property
     def temperature_outlet(self) -> float | None:
         """Return the temperature of the air leaving the breezer, °C."""
-        return self._number("temp_indoor")
+        return self._float("temp_indoor")
 
     @property
     def heater_installed(self) -> bool | None:
@@ -221,12 +231,12 @@ class Breezer(_DeviceView):
     @property
     def heater_power(self) -> int | None:
         """Return the heater power, %."""
-        return self._raw("sensor_heater_power_percent")
+        return self._int("sensor_heater_power_percent")
 
     @property
     def heater_type(self) -> int | None:
         """Return the heater type code."""
-        return self._raw("sensor_heater_type")
+        return self._int("sensor_heater_type")
 
     @property
     def _has_flap(self) -> bool:
@@ -263,7 +273,7 @@ class Breezer(_DeviceView):
     @property
     def filter_remaining(self) -> int | None:
         """Return the remaining filter life, seconds."""
-        return self._raw("filter_hours")
+        return self._int("filter_hours")
 
     @property
     def filter_needs_replacement(self) -> bool | None:
@@ -273,23 +283,21 @@ class Breezer(_DeviceView):
     @property
     def backlight(self) -> bool | None:
         """Return True if the backlight is on."""
-        return self._switch("brightness_onoff")
+        return self._bool("brightness_onoff")
 
     @property
     def sound(self) -> bool | None:
         """Return True if the sound signal is on."""
-        return self._switch("beeper_on_off")
-
-    def command(self, **changes: Any) -> DeviceCommand:
-        """Build a command from property values, plus filter_reset=True."""
-        return self._command(changes)
+        return self._bool("beeper_on_off")
 
     def _encode(self, name: str, value: Any) -> DPValue:
         match name:
             case "speed":
                 speed_max = self.speed_max
-                if speed_max is not None and not 0 <= value <= speed_max:
-                    raise ValueError(f"speed={value} is out of 0..{speed_max}")
+                if not 0 <= value <= speed_max:
+                    raise TionSpeedOutOfRangeError(
+                        f"speed={value} is out of 0..{speed_max}"
+                    )
                 return _encode_value(self._writable("fan_speed_level"), value)
             case "target_temperature":
                 low, high = TARGET_TEMPERATURE_RANGE
@@ -333,31 +341,27 @@ class Station(_DeviceView):
     @property
     def co2(self) -> int | None:
         """Return the CO2 level, ppm."""
-        return self._raw("co2ppm")
+        return self._int("co2ppm")
 
     @property
     def temperature(self) -> float | None:
         """Return the room temperature, °C."""
-        return self._number("temperature_external")
+        return self._float("temperature_external")
 
     @property
     def humidity(self) -> float | None:
         """Return the room humidity, %."""
-        return self._number("humidityexternal")
+        return self._float("humidityexternal")
 
     @property
     def pm25(self) -> int | None:
         """Return PM2.5, µg/m³ (BS410 only)."""
-        return self._raw("pm2p5")
+        return self._int("pm2p5")
 
     @property
     def backlight(self) -> bool | None:
         """Return True if the station's light is on."""
-        return self._switch("brightness_onoff")
-
-    def command(self, **changes: Any) -> DeviceCommand:
-        """Build a command; a station only has its light to set."""
-        return self._command(changes)
+        return self._bool("brightness_onoff")
 
     def _encode(self, name: str, value: Any) -> DPValue:
         if name == "backlight":
