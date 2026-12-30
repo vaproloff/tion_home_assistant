@@ -226,7 +226,7 @@
     },
     "binary_sensor": {
       "filter_need_replacement": {
-        "name": "Filter Need Replacement"
+        "name": "Filter needs replacement"
       }
     },
     "climate": {
@@ -278,13 +278,13 @@
         "name": "CO2"
       },
       "pm25": {
-        "name": "PM25"
+        "name": "PM2.5"
       },
       "temperature_in": {
-        "name": "Inflow Temperature"
+        "name": "Inflow temperature"
       },
       "temperature_out": {
-        "name": "Outflow Temperature"
+        "name": "Outflow temperature"
       },
       "filter_replacement_days": {
         "name": "Days until filter replacement"
@@ -298,10 +298,10 @@
         "name": "Sound"
       },
       "auto_mode": {
-        "name": "Auto Mode"
+        "name": "Auto mode"
       },
       "heater": {
-        "name": "Air Heater"
+        "name": "Air heater"
       }
     }
   },

@@ -13,8 +13,8 @@ from homeassistant.setup import async_setup_component
 from .api.payloads import PROFILE_4S  # noqa: TID251
 from .fake_cloud import BREEZER_4S, FakeTionCloud, dps, set_values  # noqa: TID251
 
-FILTER_4S = "binary_sensor.bedroom_breezer_4s_filter_need_replacement"
-FILTER_O2 = "binary_sensor.breezer_o2_filter_need_replacement"
+FILTER_4S = "binary_sensor.bedroom_breezer_4s_filter_needs_replacement"
+FILTER_O2 = "binary_sensor.breezer_o2_filter_needs_replacement"
 
 
 @pytest.fixture

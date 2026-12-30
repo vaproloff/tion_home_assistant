@@ -207,7 +207,7 @@ PID считает мощность 0–100 %, переводит её в ско
 alias: Напоминание о замене фильтров бризера
 triggers:
   - trigger: state
-    entity_id: binary_sensor.ваш_бризер_filter_need_replacement
+    entity_id: binary_sensor.ваш_бризер_filter_needs_replacement
     not_from:
       - unavailable
       - unknown
