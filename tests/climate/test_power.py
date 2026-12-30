@@ -769,6 +769,26 @@ async def test_turning_on_waiting_pid(
 
 @PID_MAY_TURN_OFF
 @pytest.mark.usefixtures("init_integration")
+async def test_turning_on_waiting_pid_whose_step_fails(
+    hass: HomeAssistant, cloud: FakeTionCloud
+) -> None:
+    """The failed first command of PID is its status, not an error of turning on."""
+    hass.states.async_set(PID_SENSOR, "860")
+    await take_steps(hass, "pid", "off")
+    cloud.calls.clear()
+    hass.states.async_set(PID_SENSOR, "1200")
+    cloud.command_error = TionCommandError(1, "refused")
+
+    await take_steps(hass, "on")
+
+    assert (cloud.calls, pid_state(hass)) == (
+        [ON_AT_6],
+        ("local_pid", True, "send_failed"),
+    )
+
+
+@PID_MAY_TURN_OFF
+@pytest.mark.usefixtures("init_integration")
 async def test_turning_off_a_breezer_pid_has_turned_off(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory, cloud: FakeTionCloud
 ) -> None:
