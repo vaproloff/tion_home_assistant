@@ -101,7 +101,7 @@ def _preset_options() -> dict[str, Any]:
     return {
         CONF_PRESETS: {
             BREEZER_ID: {
-                "boost": {
+                PRESET_BOOST: {
                     CONF_PRESET_TYPE: TionPresetType.LOCAL_PID.value,
                     CONF_PRESET_MIN_SPEED: 4,
                     CONF_PRESET_MAX_SPEED: 6,
@@ -451,7 +451,10 @@ async def test_options_preset_config_rejects_min_above_max(
         init_integration,
         *TO_PRESETS,
         _menu("preset_add"),
-        {CONF_PRESET_NAME: "boost", CONF_PRESET_TYPE: TionPresetType.LOCAL_PID.value},
+        {
+            CONF_PRESET_NAME: PRESET_BOOST,
+            CONF_PRESET_TYPE: TionPresetType.LOCAL_PID.value,
+        },
         {CONF_PRESET_MIN_SPEED: 5, CONF_PRESET_MAX_SPEED: 2},
     )
 
@@ -470,12 +473,15 @@ async def test_options_preset_config_saves_pid_preset(
         init_integration,
         *TO_PRESETS,
         _menu("preset_add"),
-        {CONF_PRESET_NAME: "boost", CONF_PRESET_TYPE: TionPresetType.LOCAL_PID.value},
+        {
+            CONF_PRESET_NAME: PRESET_BOOST,
+            CONF_PRESET_TYPE: TionPresetType.LOCAL_PID.value,
+        },
         {CONF_PRESET_MIN_SPEED: 4, CONF_PRESET_MAX_SPEED: 6},
     )
     await _submit(hass, result, *SAVE)
 
-    stored = init_integration.options[CONF_PRESETS][BREEZER_ID]["boost"]
+    stored = init_integration.options[CONF_PRESETS][BREEZER_ID][PRESET_BOOST]
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "presets_menu"
     assert stored == {
@@ -495,7 +501,10 @@ async def test_options_pid_preset_defaults(
         init_integration,
         *TO_PRESETS,
         _menu("preset_add"),
-        {CONF_PRESET_NAME: "eco", CONF_PRESET_TYPE: TionPresetType.LOCAL_PID.value},
+        {
+            CONF_PRESET_NAME: PRESET_ECO,
+            CONF_PRESET_TYPE: TionPresetType.LOCAL_PID.value,
+        },
     )
 
     assert result["data_schema"]({}) == {
@@ -605,12 +614,12 @@ async def test_options_preset_config_saves_manual_preset(
         init_integration,
         *TO_PRESETS,
         _menu("preset_add"),
-        {CONF_PRESET_NAME: "boost", CONF_PRESET_TYPE: TionPresetType.MANUAL.value},
+        {CONF_PRESET_NAME: PRESET_BOOST, CONF_PRESET_TYPE: TionPresetType.MANUAL.value},
         {CONF_PRESET_SPEED: 5},
     )
     await _submit(hass, result, *SAVE)
 
-    stored = init_integration.options[CONF_PRESETS][BREEZER_ID]["boost"]
+    stored = init_integration.options[CONF_PRESETS][BREEZER_ID][PRESET_BOOST]
     assert result["type"] is FlowResultType.MENU
     assert result["step_id"] == "presets_menu"
     assert stored == {
@@ -629,14 +638,14 @@ async def test_options_preset_add_selects_name_and_type_opens_config(
         *TO_PRESETS,
         _menu("preset_add"),
         {
-            CONF_PRESET_NAME: "boost",
+            CONF_PRESET_NAME: PRESET_BOOST,
             CONF_PRESET_TYPE: TionPresetType.MANUAL.value,
         },
     )
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "preset_config"
-    assert result["description_placeholders"] == {"preset_name": "boost"}
+    assert result["description_placeholders"] == {"preset_name": PRESET_BOOST}
     assert set(result["data_schema"].schema) == {CONF_PRESET_SPEED}
 
 
@@ -650,7 +659,7 @@ async def test_options_preset_remove_deletes_and_cleans_up(
         init_integration,
         *TO_PRESETS,
         _menu("preset_remove"),
-        {CONF_PRESET_NAME: "boost"},
+        {CONF_PRESET_NAME: PRESET_BOOST},
     )
     await _submit(hass, result, *SAVE)
 
@@ -712,7 +721,7 @@ async def test_options_preset_remove_form_lists_the_presets(
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "preset_remove"
-    assert _select_options(result, CONF_PRESET_NAME) == ["boost"]
+    assert _select_options(result, CONF_PRESET_NAME) == [PRESET_BOOST]
 
 
 @pytest.mark.parametrize("options", [pytest.param(_preset_options(), id="boost")])
@@ -725,12 +734,12 @@ async def test_options_preset_edit_selects_and_opens_prefilled_config(
         init_integration,
         *TO_PRESETS,
         _menu("preset_edit"),
-        {CONF_PRESET_NAME: "boost"},
+        {CONF_PRESET_NAME: PRESET_BOOST},
     )
 
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "preset_config"
-    assert result["description_placeholders"] == {"preset_name": "boost"}
+    assert result["description_placeholders"] == {"preset_name": PRESET_BOOST}
     assert result["data_schema"]({}) == {
         CONF_PRESET_MIN_SPEED: 4,
         CONF_PRESET_MAX_SPEED: 6,
@@ -1189,7 +1198,7 @@ async def test_options_pid_form_accepts_large_coefficients(
             id="all_names_taken",
         ),
         pytest.param(
-            {CONF_PRESETS: {BREEZER_ID: {"eco": {CONF_PRESET_TYPE: "future"}}}},
+            {CONF_PRESETS: {BREEZER_ID: {PRESET_ECO: {CONF_PRESET_TYPE: "future"}}}},
             ["preset_add", "init"],
             "0",
             id="only_unknown_type",
@@ -1315,7 +1324,7 @@ async def test_options_preset_speed_limit(
         _menu("configure_presets"),
         {CONF_BREEZER_ID: breezer},
         _menu("preset_add"),
-        {CONF_PRESET_NAME: "eco", CONF_PRESET_TYPE: TionPresetType.MANUAL.value},
+        {CONF_PRESET_NAME: PRESET_ECO, CONF_PRESET_TYPE: TionPresetType.MANUAL.value},
     )
 
     assert _selector(result, CONF_PRESET_SPEED).config["max"] == max_speed
@@ -1544,10 +1553,10 @@ async def test_captcha_token_requests_code(
         ),
     ],
 )
-async def test_captcha_phase_drops_the_password(
+async def test_code_request_is_sent_with_the_password(
     hass: HomeAssistant, errors: dict[str, Exception], logins: list[FakeLogin]
 ) -> None:
-    """The password is only needed for the code request."""
+    """The code request, the only step that needs the password, is sent with it."""
     flow_id = (await _submit_login(hass))["flow_id"]
     logins[0].errors.update(errors)
 

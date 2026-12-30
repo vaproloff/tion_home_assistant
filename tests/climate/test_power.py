@@ -1244,7 +1244,7 @@ async def test_failed_change_after_room_auto_came_and_went_restores_pid(
 async def test_room_auto_turned_on_while_turning_on_held_pid(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory, cloud: FakeTionCloud
 ) -> None:
-    """PID picked while off does not start under the room's auto mode; a guard."""
+    """A held PID does not start under the room's auto mode; a guard."""
     hass.states.async_set(PID_SENSOR, "1200")
     await take_steps(hass, "pid", "off")
     cloud.calls.clear()
@@ -1468,9 +1468,9 @@ async def test_fan_mode_does_not_flicker(hass: HomeAssistant) -> None:
 @pytest.mark.parametrize(
     "restore_data",
     [
-        pytest.param(restored_climate("off", HELD_PID), id="held"),
+        pytest.param(restored_climate(HVACMode.OFF, HELD_PID), id="held"),
         pytest.param(
-            restored_climate("off", {**HELD_PID, "held": None}), id="not_held"
+            restored_climate(HVACMode.OFF, {**HELD_PID, "held": None}), id="not_held"
         ),
     ],
 )
@@ -1958,7 +1958,7 @@ async def test_turning_on_while_pid_has_no_co2(
             pid_options(),
             "1200",
             restored_climate(
-                "heat",
+                HVACMode.HEAT,
                 {"pid_active": True, "preset_mode": None, "preset_baseline": None},
             ),
             id="unknown",

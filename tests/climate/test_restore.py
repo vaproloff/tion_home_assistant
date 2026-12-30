@@ -12,7 +12,7 @@ from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.tion.api import TionConnectionError
 from custom_components.tion.api.datapoints import DPKind
-from homeassistant.components.climate import ClimateEntityStateAttribute
+from homeassistant.components.climate import ClimateEntityStateAttribute, HVACMode
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -86,7 +86,7 @@ STORED_RUNNING_PID = {
         pytest.param(
             default_account(),
             restored_climate(
-                "heat",
+                HVACMode.HEAT,
                 {"pid_active": True, "preset_mode": None, "preset_baseline": None},
             ),
             "local_pid",
@@ -97,7 +97,7 @@ STORED_RUNNING_PID = {
         pytest.param(
             AUTO_ON,
             restored_climate(
-                "heat",
+                HVACMode.HEAT,
                 {"pid_active": True, "preset_mode": None, "preset_baseline": None},
             ),
             "auto",
@@ -108,7 +108,7 @@ STORED_RUNNING_PID = {
         pytest.param(
             AT_SPEED_1,
             restored_climate(
-                "heat",
+                HVACMode.HEAT,
                 {
                     "pid_active": False,
                     "preset_mode": "sleep",
@@ -123,7 +123,7 @@ STORED_RUNNING_PID = {
         pytest.param(
             default_account(),
             restored_climate(
-                "heat",
+                HVACMode.HEAT,
                 {
                     "pid_active": False,
                     "preset_mode": "sleep",
@@ -138,7 +138,7 @@ STORED_RUNNING_PID = {
         pytest.param(
             default_account(),
             restored_climate(
-                "heat",
+                HVACMode.HEAT,
                 {
                     "pid_active": True,
                     "preset_mode": "eco",
@@ -153,7 +153,7 @@ STORED_RUNNING_PID = {
         pytest.param(
             AT_SPEED_1,
             restored_climate(
-                "heat",
+                HVACMode.HEAT,
                 {
                     "pid_active": False,
                     "preset_mode": "boost",
@@ -168,7 +168,7 @@ STORED_RUNNING_PID = {
         pytest.param(
             AT_SPEED_1,
             restored_climate(
-                "heat",
+                HVACMode.HEAT,
                 {
                     "pid_active": False,
                     "preset_mode": "sleep",
@@ -203,7 +203,7 @@ async def test_restore(
     [
         pytest.param(
             powered_off(default_account()),
-            restored_climate("off", STORED_HELD_PID),
+            restored_climate(HVACMode.OFF, STORED_HELD_PID),
             HELD,
             "none",
             STORED_HELD_PID,
@@ -211,7 +211,7 @@ async def test_restore(
         ),
         pytest.param(
             default_account(),
-            restored_climate("heat", STORED_ECO_OVER_SPEED),
+            restored_climate(HVACMode.HEAT, STORED_ECO_OVER_SPEED),
             RUNNING,
             "eco",
             STORED_ECO_OVER_SPEED,
@@ -219,7 +219,7 @@ async def test_restore(
         ),
         pytest.param(
             AT_SPEED_1,
-            restored_climate("heat", STORED_SLEEP_OVER_PID),
+            restored_climate(HVACMode.HEAT, STORED_SLEEP_OVER_PID),
             ("1", False, "inactive"),
             "sleep",
             STORED_SLEEP_OVER_PID,
@@ -227,7 +227,7 @@ async def test_restore(
         ),
         pytest.param(
             default_account(),
-            restored_climate("heat", STORED_RUNNING_PID),
+            restored_climate(HVACMode.HEAT, STORED_RUNNING_PID),
             RUNNING,
             "none",
             STORED_RUNNING_PID,
@@ -236,7 +236,7 @@ async def test_restore(
         pytest.param(
             default_account(),
             restored_climate(
-                "heat",
+                HVACMode.HEAT,
                 {
                     "pid_active": True,
                     "preset_mode": "eco",
@@ -281,7 +281,7 @@ async def test_restore_data_is_stored_as_before(
     [
         pytest.param(
             powered_off(default_account()),
-            restored_climate("off", HELD_PID),
+            restored_climate(HVACMode.OFF, HELD_PID),
             HELD,
             "none",
             [],
@@ -289,7 +289,7 @@ async def test_restore_data_is_stored_as_before(
         ),
         pytest.param(
             powered_off(default_account()),
-            restored_climate("off", HELD_ECO),
+            restored_climate(HVACMode.OFF, HELD_ECO),
             HELD,
             "eco",
             [],
@@ -297,7 +297,7 @@ async def test_restore_data_is_stored_as_before(
         ),
         pytest.param(
             without_power(default_account()),
-            restored_climate("off", HELD_PID),
+            restored_climate(HVACMode.OFF, HELD_PID),
             HELD,
             "none",
             [],
@@ -306,7 +306,7 @@ async def test_restore_data_is_stored_as_before(
         pytest.param(
             powered_off(default_account()),
             restored_climate(
-                "off",
+                HVACMode.OFF,
                 {
                     "pid_active": True,
                     "preset_mode": "eco",
@@ -343,7 +343,7 @@ async def test_restore_held_pid(
             PID_PRESETS,
             "1200",
             restored_climate(
-                "heat",
+                HVACMode.HEAT,
                 {
                     "pid_active": True,
                     "preset_mode": "eco",
@@ -369,7 +369,7 @@ async def test_restore_pid_preset_keeps_its_limits(cloud: FakeTionCloud) -> None
             ),
             PRESETS,
             restored_climate(
-                "heat",
+                HVACMode.HEAT,
                 {
                     "pid_active": False,
                     "preset_mode": "sleep",
@@ -392,7 +392,7 @@ async def test_restore_drops_a_pid_baseline_once_pid_is_gone(
     ("options", "co2", "restore_data"),
     [
         pytest.param(
-            PID_PRESETS, "1200", restored_climate("off", HELD_ECO), id="presets"
+            PID_PRESETS, "1200", restored_climate(HVACMode.OFF, HELD_ECO), id="presets"
         )
     ],
 )
@@ -412,8 +412,10 @@ async def test_breezer_turned_on_during_the_restart(
 @pytest.mark.parametrize(
     "restore_data",
     [
-        pytest.param(restored_climate("off", {"pid_active": True}), id="running"),
-        pytest.param(restored_climate("off", HELD_PID), id="held"),
+        pytest.param(
+            restored_climate(HVACMode.OFF, {"pid_active": True}), id="running"
+        ),
+        pytest.param(restored_climate(HVACMode.OFF, HELD_PID), id="held"),
     ],
 )
 @pytest.mark.parametrize(
@@ -461,7 +463,7 @@ async def test_unconfirmed_off_outlives_a_reload(
         pytest.param(
             powered_off(default_account()),
             {},
-            restored_climate("off", HELD_PID),
+            restored_climate(HVACMode.OFF, HELD_PID),
             id="no_pid",
         )
     ],
@@ -482,7 +484,7 @@ async def test_restore_held_pid_once_pid_is_gone(
         pytest.param(
             pid_options(),
             restored_climate(
-                "heat",
+                HVACMode.HEAT,
                 {"pid_active": True, "preset_mode": None, "preset_baseline": None},
             ),
             id="pid",

@@ -15,6 +15,7 @@ from homeassistant.components.climate import (
     ClimateEntityStateAttribute,
     ClimateService,
     ClimateServiceArgument,
+    HVACMode,
 )
 from homeassistant.const import ATTR_ENTITY_ID, Platform
 from homeassistant.core import HomeAssistant, State
@@ -188,7 +189,7 @@ def stopped_by_the_room_auto(account: TionAccount) -> TionAccount:
 
 
 def restored_climate(
-    state: str, extra: Mapping[str, Any]
+    state: HVACMode, extra: Mapping[str, Any]
 ) -> list[tuple[State, Mapping[str, Any]]]:
     """Return what the 4S climate stored before the restart."""
     return [(State(CLIMATE_4S, state), extra)]
