@@ -710,15 +710,33 @@ async def test_other_settings_keep_pid_held(
 
 
 @pytest.mark.parametrize(
-    ("account", "sensor", "turn_on", "calls", "state"),
+    ("account", "sensor", "command_error", "turn_on", "calls", "state"),
     [
-        pytest.param(default_account(), "400", _on_in_ha, [], RUNNING, id="fresh_air"),
         pytest.param(
-            default_account(), "1200", _on_in_ha, [ON_AT_6], RUNNING, id="stale_air"
+            default_account(), "400", None, _on_in_ha, [], RUNNING, id="fresh_air"
+        ),
+        pytest.param(
+            default_account(),
+            "1200",
+            None,
+            _on_in_ha,
+            [ON_AT_6],
+            RUNNING,
+            id="stale_air",
+        ),
+        pytest.param(
+            default_account(),
+            "1200",
+            TionCommandError(1, "refused"),
+            _on_in_ha,
+            [ON_AT_6],
+            ("local_pid", True, "send_failed"),
+            id="stale_air_step_fails",
         ),
         pytest.param(
             default_account(),
             "400",
+            None,
             _heat_in_ha,
             [command_call(BREEZER_4S, (84, DPKind.INT, 0))],
             RUNNING,
@@ -727,6 +745,7 @@ async def test_other_settings_keep_pid_held(
         pytest.param(
             default_account(),
             STATE_UNAVAILABLE,
+            None,
             _on_in_ha,
             [ON],
             ("local_pid", True, "paused_sensor_unavailable"),
@@ -735,6 +754,7 @@ async def test_other_settings_keep_pid_held(
         pytest.param(
             _without_speed(default_account()),
             "860",
+            None,
             _on_in_ha,
             [ON],
             ("local_pid", True, "paused_invalid_device_data"),
@@ -748,43 +768,26 @@ async def test_turning_on_waiting_pid(
     hass: HomeAssistant,
     cloud: FakeTionCloud,
     sensor: str,
+    command_error: TionCommandError | None,
     turn_on: Callable[[HomeAssistant], Awaitable[None]],
     calls: list[tuple[str, Any]],
     state: tuple[str, bool, str],
 ) -> None:
     """A waiting PID that can step decides whether the fan runs.
 
+    A failed first step is a PID status, not a service error.
     no_co2 and no_speed are a guard.
     """
     hass.states.async_set(PID_SENSOR, "860")
     await take_steps(hass, "pid", "off")
     cloud.calls.clear()
     hass.states.async_set(PID_SENSOR, sensor)
+    cloud.command_error = command_error
 
     await turn_on(hass)
     await hass.async_block_till_done()
 
     assert (cloud.calls, pid_state(hass)) == (calls, state)
-
-
-@PID_MAY_TURN_OFF
-@pytest.mark.usefixtures("init_integration")
-async def test_turning_on_waiting_pid_whose_step_fails(
-    hass: HomeAssistant, cloud: FakeTionCloud
-) -> None:
-    """The failed first command of PID is its status, not an error of turning on."""
-    hass.states.async_set(PID_SENSOR, "860")
-    await take_steps(hass, "pid", "off")
-    cloud.calls.clear()
-    hass.states.async_set(PID_SENSOR, "1200")
-    cloud.command_error = TionCommandError(1, "refused")
-
-    await take_steps(hass, "on")
-
-    assert (cloud.calls, pid_state(hass)) == (
-        [ON_AT_6],
-        ("local_pid", True, "send_failed"),
-    )
 
 
 @PID_MAY_TURN_OFF

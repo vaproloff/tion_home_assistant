@@ -291,12 +291,16 @@ class TionClimate(TionEntity[Breezer], ClimateEntity, RestoreEntity):
         return self._driven or self.device_view.is_on is True
 
     @property
+    def _pid_picked(self) -> bool:
+        """Return whether local PID runs or waits for the breezer to be turned on."""
+        return (
+            self._pid.is_active(self.device_view.id) or self._waiting == FAN_LOCAL_PID
+        )
+
+    @property
     def _pid_decides_power(self) -> bool:
         """Return whether local PID, running or waiting, can decide if the fan runs."""
-        breezer_id = self.device_view.id
-        return (
-            self._pid.is_active(breezer_id) or self._waiting == FAN_LOCAL_PID
-        ) and self._pid.can_step(breezer_id)
+        return self._pid_picked and self._pid.can_step(self.device_view.id)
 
     @property
     def preset_modes(self) -> list[str]:
@@ -393,14 +397,13 @@ class TionClimate(TionEntity[Breezer], ClimateEntity, RestoreEntity):
 
     async def _async_power_on(self, **changes: Any) -> None:
         async with self._regime_change():
-            breezer_id = self.device_view.id
             if not self._room_auto_enabled and not self._pid_decides_power:
                 changes = {"is_on": True, **changes}
             if changes:
                 await self.async_send_command(**changes)
             if self._waiting == FAN_AUTO:
                 await self.async_set_room_auto(enabled=True)
-            elif self._waiting == FAN_LOCAL_PID or self._pid.is_active(breezer_id):
+            elif self._pid_picked:
                 self._start_pid()
             self._held = None
 
