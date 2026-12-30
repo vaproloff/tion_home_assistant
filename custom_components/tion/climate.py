@@ -155,6 +155,11 @@ class TionClimate(TionEntity[Breezer], ClimateEntity, RestoreEntity):
         if (last := await self.async_get_last_extra_data()) is not None:
             self._restore(TionClimateExtraData.from_dict(last.as_dict()))
 
+    async def async_will_remove_from_hass(self) -> None:
+        """Stop the breezer's PID; its regime is stored already for a reload."""
+        await super().async_will_remove_from_hass()
+        self._pid.stop(self.device_view.id)
+
     @property
     def extra_restore_state_data(self) -> TionClimateExtraData:
         """Return the regime, the active preset and the baseline to restore."""

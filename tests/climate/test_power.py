@@ -49,6 +49,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 
 from ..api.payloads import PROFILE_3S, PROFILE_4S  # noqa: TID251, TID252
@@ -1316,6 +1317,51 @@ async def test_unloading_during_a_change(
     await _pid_interval_passes(hass, freezer)
 
     assert not pid.is_active(BREEZER_4S)
+    assert cloud.calls == []
+
+
+def _remove_climate(hass: HomeAssistant) -> None:
+    er.async_get(hass).async_remove(CLIMATE_4S)
+
+
+def _disable_climate(hass: HomeAssistant) -> None:
+    er.async_get(hass).async_update_entity(
+        CLIMATE_4S, disabled_by=er.RegistryEntryDisabler.USER
+    )
+
+
+@pytest.mark.parametrize(
+    "remove",
+    [
+        pytest.param(_remove_climate, id="removed"),
+        pytest.param(_disable_climate, id="disabled"),
+    ],
+)
+@pytest.mark.parametrize(
+    "options", [pytest.param(pid_options(pid_interval=10), id="pid")]
+)
+@pytest.mark.usefixtures("init_integration")
+async def test_removing_the_climate_stops_its_pid(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    cloud: FakeTionCloud,
+    remove: Callable[[HomeAssistant], None],
+) -> None:
+    """A removed or disabled climate stops its breezer's PID.
+
+    The step is due before the reload HA schedules 30 s after disabling an entity.
+    """
+    hass.states.async_set(PID_SENSOR, "860")
+    await set_fan_mode(hass, "local_pid")
+    cloud.calls.clear()
+
+    remove(hass)
+    await hass.async_block_till_done()
+    hass.states.async_set(PID_SENSOR, "1200")
+    freezer.tick(timedelta(seconds=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
     assert cloud.calls == []
 
 
