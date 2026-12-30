@@ -376,6 +376,45 @@ async def test_options_save_takes_entity_settings_changed_meanwhile(
     assert result["data"][CONF_PID_BREEZERS][BREEZER_ID][CONF_PID_MIN_SPEED] == 3
 
 
+@pytest.mark.parametrize("options", [pytest.param(_pid_options(), id="pid")])
+@pytest.mark.parametrize(
+    ("steps", "saved_sensor"),
+    [
+        pytest.param(SAVE, "sensor.renamed_co2", id="untouched"),
+        pytest.param(
+            (
+                _menu("pid_settings"),
+                _pid_form_input(sensor_entity_id="sensor.other_co2"),
+                *SAVE,
+            ),
+            "sensor.other_co2",
+            id="chosen",
+        ),
+    ],
+)
+async def test_options_save_takes_a_sensor_renamed_meanwhile(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    steps: tuple[dict[str, Any], ...],
+    saved_sensor: str,
+) -> None:
+    """A sensor renamed while the flow is open is not undone by saving.
+
+    The chosen case is a guard: a sensor picked in the form is saved as picked.
+    """
+    menu = await _options_flow(hass, init_integration, *TO_LOCAL_PID)
+    renamed = _pid_options()
+    renamed[CONF_PID_BREEZERS][BREEZER_ID][CONF_CO2_SENSOR_ENTITY_ID] = (
+        "sensor.renamed_co2"
+    )
+    hass.config_entries.async_update_entry(init_integration, options=renamed)
+
+    result = await _submit(hass, menu, *steps)
+
+    pid = result["data"][CONF_PID_BREEZERS][BREEZER_ID]
+    assert pid[CONF_CO2_SENSOR_ENTITY_ID] == saved_sensor
+
+
 @pytest.mark.parametrize(
     "options", [pytest.param(_pid_options_with_entity_settings(3), id="min_3")]
 )

@@ -441,9 +441,14 @@ class TionOptionsFlow(OptionsFlowWithReload):
         self._pid_removed: set[str] = set()
 
     @cached_property
+    def _opened_options(self) -> Mapping[str, Any]:
+        """Return the options the draft is copied from."""
+        return self.config_entry.options
+
+    @cached_property
     def _options(self) -> dict[str, Any]:
         """Return the draft of the options, saved when the flow finishes."""
-        return dict(self.config_entry.options)
+        return dict(self._opened_options)
 
     @property
     def _chosen_breezer_id(self) -> str:
@@ -777,7 +782,11 @@ class TionOptionsFlow(OptionsFlowWithReload):
         return breezer_id
 
     def _options_to_save(self) -> dict[str, Any]:
-        """Return the draft with the PID settings entities changed meanwhile."""
+        """Return the draft with what was changed meanwhile in the live options.
+
+        That is the PID settings entities and, unless picked in the form, a
+        renamed CO2 sensor. A PID removed in this session takes neither.
+        """
         draft = self._options.get(CONF_PID_BREEZERS)
         if not draft:
             return self._options
@@ -787,9 +796,15 @@ class TionOptionsFlow(OptionsFlowWithReload):
             live = (
                 {} if breezer_id in self._pid_removed else current.get(breezer_id, {})
             )
+            taken = [*PID_ENTITY_SETTINGS]
+            opened = breezer_pid(self._opened_options, breezer_id)
+            if pid_options.get(CONF_CO2_SENSOR_ENTITY_ID) == opened.get(
+                CONF_CO2_SENSOR_ENTITY_ID
+            ):
+                taken.append(CONF_CO2_SENSOR_ENTITY_ID)
             pid_breezers[breezer_id] = {
                 **pid_options,
-                **{key: live[key] for key in PID_ENTITY_SETTINGS if key in live},
+                **{key: live[key] for key in taken if key in live},
             }
         return {**self._options, CONF_PID_BREEZERS: pid_breezers}
 
