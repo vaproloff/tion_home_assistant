@@ -1607,6 +1607,7 @@ def _remove_the_sensor(hass: HomeAssistant) -> None:
 async def test_registry_changes_that_leave_the_pid_options(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
     change: Callable[[HomeAssistant], None],
 ) -> None:
     """Another entity renamed or the sensor removed keeps the sensor; a guard."""
@@ -1619,6 +1620,8 @@ async def test_registry_changes_that_leave_the_pid_options(
         config_entry.options[CONF_PID_BREEZERS][BREEZER_4S][CONF_CO2_SENSOR_ENTITY_ID]
         == PID_SENSOR
     )
+    # A listener that fails on the event also leaves the options.
+    assert [r for r in caplog.records if r.levelno >= logging.ERROR] == []
 
 
 @pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])
