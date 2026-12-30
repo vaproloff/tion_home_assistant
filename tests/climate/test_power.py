@@ -1105,7 +1105,10 @@ async def test_turning_on_waiting_auto_after_the_app_turned_it_on(
 async def test_room_auto_takes_every_breezer_of_the_room(
     hass: HomeAssistant, cloud: FakeTionCloud
 ) -> None:
-    """The room's auto mode stops PID of every breezer of the room; a guard."""
+    """The room's auto mode stops PID of every breezer and ends its wait; a guard.
+
+    PID waits on the 4S, which is off, and runs on the 3S.
+    """
 
     def regimes() -> list[tuple[str, bool]]:
         climates = [
@@ -1117,20 +1120,26 @@ async def test_room_auto_takes_every_breezer_of_the_room(
         ]
 
     hass.states.async_set(PID_SENSOR, "1200")
+    await take_steps(hass, "off", "pid")
     await call_climate(hass, ClimateService.TURN_ON, BREEZER_3S)
-    await set_fan_mode(hass, "local_pid")
     await call_climate(
         hass,
         ClimateService.SET_FAN_MODE,
         BREEZER_3S,
         **{ClimateServiceArgument.FAN_MODE: "local_pid"},
     )
-    assert regimes() == [("local_pid", True), ("local_pid", True)]
+    assert regimes() == [("local_pid", False), ("local_pid", True)]
 
     push_room_auto(cloud, enabled=True)
     await hass.async_block_till_done()
-
     assert regimes() == [("auto", False), ("auto", False)]
+
+    push_room_auto(cloud, enabled=False)
+    await hass.async_block_till_done()
+    assert (shown_climate(hass)[0], regimes()) == (
+        "off",
+        [("3", False), ("6", False)],
+    )
 
 
 @pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])
