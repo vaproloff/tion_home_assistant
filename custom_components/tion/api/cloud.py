@@ -192,7 +192,7 @@ class TionCloud:
         """Load profiles and structure, open the live channel, poll devices."""
         self._unsub_tokens = self._auth.add_update_listener(self._on_tokens)
         try:
-            await self._load_profiles()
+            await self._with_token(METHOD_GET_PROFILES, self._load_profiles)
             await self._connect()
         except BaseException:
             await self.async_stop()
@@ -202,11 +202,7 @@ class TionCloud:
     async def async_refresh(self) -> None:
         """Re-read the structure and poll every device again."""
         async with self._structure_lock:
-            token = await self._auth.async_ensure_valid()
-            try:
-                await self._load_structure(token)
-            except TionAuthError:
-                await self._with_fresh_token(METHOD_GET_STRUCTURE, self._load_structure)
+            await self._with_token(METHOD_GET_STRUCTURE, self._load_structure)
             if (connection := self._connection) is not None:
                 await self._sync_subscriptions(connection)
         if self._connection is not None:
@@ -303,52 +299,43 @@ class TionCloud:
                 )
             if auto.speed_min > auto.speed_max:
                 raise TionSpeedLimitsError("speed_min must not exceed speed_max")
+            payload = encode_set_auto_control(room_id, auto)
             check_set_auto_control(
-                await self._call(
-                    SVC_ROOM_WRITER,
+                await self._with_token(
                     METHOD_SET_AUTO_CONTROL,
-                    encode_set_auto_control(room_id, auto),
-                    location_id=location.id,
+                    lambda token: self._transport.async_call(
+                        SVC_ROOM_WRITER,
+                        METHOD_SET_AUTO_CONTROL,
+                        payload,
+                        token,
+                        location_id=location.id,
+                    ),
                 )
             )
             self._room_written_at[room_id] = self._transport.server_time()
             self._update_room(room_id, lambda _: auto)
 
-    async def _call(
-        self,
-        service: str,
-        method: str,
-        payload: bytes = b"",
-        *,
-        location_id: UUID | None = None,
-    ) -> bytes:
-        """Call an RPC, renewing the access token once if the server rejects it."""
+    async def _with_token[T](self, what: str, call: Callable[[str], Awaitable[T]]) -> T:
+        """Call with a valid token; renew once and retry if the server rejects it.
+
+        A rejection of the fresh token is a server fault, not a dead session.
+        """
         token = await self._auth.async_ensure_valid()
         try:
-            return await self._transport.async_call(
-                service, method, payload, token, location_id=location_id
-            )
-        except TionAuthError:
-            return await self._with_fresh_token(
-                method,
-                lambda fresh: self._transport.async_call(
-                    service, method, payload, fresh, location_id=location_id
-                ),
-            )
-
-    async def _with_fresh_token[T](
-        self, what: str, call: Callable[[str], Awaitable[T]]
-    ) -> T:
-        """Renew the access token and retry; a refusal then is a server fault."""
-        token = (await self._auth.async_renew_access()).access_token
-        try:
             return await call(token)
+        except TionAuthError:
+            pass
+        fresh = (await self._auth.async_renew_access()).access_token
+        try:
+            return await call(fresh)
         except TionAuthError as err:
             raise TionConnectionError(f"{what}: fresh token rejected: {err}") from err
 
-    async def _load_profiles(self) -> None:
+    async def _load_profiles(self, token: str) -> None:
         self._profiles = decode_profiles(
-            await self._call(SVC_PROFILES, METHOD_GET_PROFILES)
+            await self._transport.async_call(
+                SVC_PROFILES, METHOD_GET_PROFILES, b"", token
+            )
         )
 
     async def _load_structure(self, token: str) -> None:
@@ -359,7 +346,7 @@ class TionCloud:
         # One catalog reload per unknown profile;
         # then the device keeps its model's profile, if any.
         if fresh := unknown - self._profiles_retried:
-            await self._load_profiles()
+            await self._load_profiles(token)
             self._profiles_retried |= unknown
             structure = await self._read_structure(token)
             self._log_model_matches(structure, fresh)
@@ -423,14 +410,9 @@ class TionCloud:
         """Open the live channel, renewing the access token once if refused."""
         attempt = object()
         async with self._structure_lock:
-            try:
-                connection = await self._open_channel(
-                    attempt, await self._auth.async_ensure_valid()
-                )
-            except TionAuthError:
-                connection = await self._with_fresh_token(
-                    "Live channel", partial(self._open_channel, attempt)
-                )
+            connection = await self._with_token(
+                "Live channel", partial(self._open_channel, attempt)
+            )
             self._connection = connection
             self._attempt = attempt
             self._subscriptions = {}

@@ -947,6 +947,59 @@ async def test_refresh_with_a_remembered_refusal(harness: Harness) -> None:
     assert harness.cloud.auth_error is refused.value
 
 
+UNKNOWN_PROFILE_STRUCTURE = structure_response(
+    location(SID, devices=(device("NEW0000001", UUID(int=77)),))
+)
+
+
+async def test_one_renewal_per_operation(harness: Harness) -> None:
+    """A catalog reload inside a renewed structure read keeps the operation's token.
+
+    Its rejection is a rejection of the fresh token; Tion is not asked to renew twice.
+    """
+    await harness.cloud.async_start()
+    harness.transport.answers["GetFullStructureLocations"] = [
+        TionAuthError("401"),
+        UNKNOWN_PROFILE_STRUCTURE,
+    ]
+    harness.transport.answers["GetDeviceProfiles"] = [TionAuthError("401")]
+    harness.transport.answers["RenewAccess"] = [
+        token_response("access-2", SERVER_TIME + ACCESS_TTL),
+        error_response(1, "Renew session expired"),
+    ]
+    harness.transport.calls.clear()
+
+    with pytest.raises(TionConnectionError, match="fresh token rejected") as raised:
+        await harness.cloud.async_refresh()
+
+    assert "RenewAccess" not in str(raised.value)
+    assert harness.transport.calls == [
+        ("GetFullStructureLocations", "access-1"),
+        ("RenewAccess", "access-1"),
+        ("GetFullStructureLocations", "access-2"),
+        ("GetDeviceProfiles", "access-2"),
+    ]
+    assert harness.cloud.auth_error is None
+
+
+async def test_refusal_of_the_only_renewal_in_a_nested_reload(
+    harness: Harness,
+) -> None:
+    """Guard: the refusal of the operation's only renewal stays an auth error."""
+    await harness.cloud.async_start()
+    harness.transport.answers["GetFullStructureLocations"] = [UNKNOWN_PROFILE_STRUCTURE]
+    harness.transport.answers["GetDeviceProfiles"] = [TionAuthError("401")]
+    harness.transport.answers["RenewAccess"] = [
+        error_response(1, "Renew session expired")
+    ]
+
+    with pytest.raises(TionAuthError) as refused:
+        await harness.cloud.async_refresh()
+
+    assert harness.transport.methods().count("RenewAccess") == 1
+    assert harness.cloud.auth_error is refused.value
+
+
 async def test_start_failure_after_connect_stops_everything(
     harness: Harness,
 ) -> None:
