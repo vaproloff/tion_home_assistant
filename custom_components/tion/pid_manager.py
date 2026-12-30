@@ -113,7 +113,6 @@ class TionPidManager:
             for breezer_id, pid in entry.options.get(CONF_PID_BREEZERS, {}).items()
             if is_pid_set_up(pid)
         }
-        self._stopped = False
 
     def is_configured(self, breezer_id: str) -> bool:
         """Return whether local PID is set up for the breezer."""
@@ -136,9 +135,6 @@ class TionPidManager:
     def start(self, breezer_id: str) -> None:
         """Let local PID drive the breezer; a running PID just steps now."""
         pid = self._pids[breezer_id]
-        if self._stopped:
-            # A change of the regime may end after the entry is unloaded.
-            return
         if not pid.active:
             pid.active = True
             pid.controller.reset()
@@ -225,8 +221,7 @@ class TionPidManager:
 
     @callback
     def async_stop(self) -> None:
-        """Stop every PID for good."""
-        self._stopped = True
+        """Stop every PID as the entry unloads."""
         for breezer_id in self._pids:
             self.stop(breezer_id)
 
