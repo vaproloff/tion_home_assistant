@@ -107,6 +107,7 @@ FOUR = ("4", False, "inactive")
 ROOM_AUTO_WAITS = ("auto", False, "inactive")
 PRESET_OF = {"pid": "none", "eco": "eco"}
 RENAMED_SENSOR = "sensor.living_room_co2"
+OTHER_SENSOR = "sensor.other_co2"
 
 
 def _room_auto_on(cloud: FakeTionCloud) -> bool:
@@ -1595,20 +1596,52 @@ def _remove_the_sensor(hass: HomeAssistant) -> None:
     er.async_get(hass).async_remove(PID_SENSOR)
 
 
+def _rename_the_other_sensor(hass: HomeAssistant) -> None:
+    registry = er.async_get(hass)
+    entry = registry.async_get_or_create(
+        Platform.SENSOR, "test", "other_co2", suggested_object_id="other_co2"
+    )
+    assert entry.entity_id == OTHER_SENSOR
+    registry.async_update_entity(OTHER_SENSOR, new_entity_id=RENAMED_SENSOR)
+
+
 @pytest.mark.parametrize(
-    "change",
+    ("options", "change", "sensors"),
     [
-        pytest.param(_rename_the_climate, id="other_renamed"),
-        pytest.param(_remove_the_sensor, id="sensor_removed"),
+        pytest.param(
+            pid_options(),
+            _rename_the_climate,
+            {BREEZER_4S: PID_SENSOR},
+            id="other_renamed",
+        ),
+        pytest.param(
+            pid_options(),
+            _remove_the_sensor,
+            {BREEZER_4S: PID_SENSOR},
+            id="sensor_removed",
+        ),
+        pytest.param(
+            {
+                CONF_PID_BREEZERS: {
+                    **pid_options()[CONF_PID_BREEZERS],
+                    **pid_options(BREEZER_3S, co2_sensor_entity_id=OTHER_SENSOR)[
+                        CONF_PID_BREEZERS
+                    ],
+                }
+            },
+            _rename_the_other_sensor,
+            {BREEZER_4S: PID_SENSOR, BREEZER_3S: RENAMED_SENSOR},
+            id="other_breezer_sensor_renamed",
+        ),
     ],
 )
-@pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])
 @pytest.mark.usefixtures("init_integration")
 async def test_registry_changes_that_leave_the_pid_options(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     caplog: pytest.LogCaptureFixture,
     change: Callable[[HomeAssistant], None],
+    sensors: dict[str, str],
 ) -> None:
     """Another entity renamed or the sensor removed keeps the sensor; a guard."""
     _register_pid_sensor(hass)
@@ -1616,10 +1649,10 @@ async def test_registry_changes_that_leave_the_pid_options(
     change(hass)
     await hass.async_block_till_done()
 
-    assert (
-        config_entry.options[CONF_PID_BREEZERS][BREEZER_4S][CONF_CO2_SENSOR_ENTITY_ID]
-        == PID_SENSOR
-    )
+    assert {
+        breezer_id: pid[CONF_CO2_SENSOR_ENTITY_ID]
+        for breezer_id, pid in config_entry.options[CONF_PID_BREEZERS].items()
+    } == sensors
     # A listener that fails on the event also leaves the options.
     assert [r for r in caplog.records if r.levelno >= logging.ERROR] == []
 
