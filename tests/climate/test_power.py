@@ -1392,6 +1392,7 @@ async def test_removing_the_climate_stops_its_pid(
 async def test_change_ending_after_the_removal_does_not_start_pid(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
     config_entry: MockConfigEntry,
     cloud: FakeTionCloud,
     remove: Callable[[HomeAssistant], None],
@@ -1400,7 +1401,11 @@ async def test_change_ending_after_the_removal_does_not_start_pid(
     error: TionConnectionError | None,
     outcome: AbstractContextManager[object],
 ) -> None:
-    """Turning on or a failed change's rollback starts no PID after the removal."""
+    """Turning on or a failed change's rollback starts no PID after the removal.
+
+    Nor does the change write the state of the removed climate: Home Assistant
+    warns of an integration's bug when a disabled entity does.
+    """
     hass.states.async_set(PID_SENSOR, "1200")
     await take_steps(hass, *steps)
     pid = config_entry.runtime_data.pid
@@ -1420,6 +1425,11 @@ async def test_change_ending_after_the_removal_does_not_start_pid(
     await _pid_interval_passes(hass, freezer)
 
     assert (pid.is_active(BREEZER_4S), cloud.calls) == (False, [])
+    assert not [
+        message
+        for name, level, message in caplog.record_tuples
+        if name == "homeassistant.helpers.entity" and level >= logging.WARNING
+    ]
 
 
 @pytest.mark.parametrize("options", [pytest.param(pid_options(), id="pid")])

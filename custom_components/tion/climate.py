@@ -140,8 +140,8 @@ class TionClimate(TionEntity[Breezer], ClimateEntity, RestoreEntity):
         self._held: HeldRegime | None = None
         # Held while the regime changes: one change at a time.
         self._regime_lock = asyncio.Lock()
-        # A change that ends after the removal must not start PID: nothing would
-        # stop it.
+        # A change that ends after the removal starts no PID, which nothing would
+        # stop, and writes no state.
         self._removed = False
 
     async def async_added_to_hass(self) -> None:
@@ -513,7 +513,8 @@ class TionClimate(TionEntity[Breezer], ClimateEntity, RestoreEntity):
             finally:
                 # The change may have set a wait or a preset under the auto mode.
                 self._yield_to_room_auto()
-                self.async_write_ha_state()
+                if not self._removed:
+                    self.async_write_ha_state()
 
     @callback
     def _handle_foreign_command(self, confirmed: Device) -> None:
